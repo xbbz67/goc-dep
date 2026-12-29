@@ -1,6 +1,6 @@
 import { W, H, suggest, toGray, createTracker } from './composer.js?v=2';
 import { FILTERS, FRAMES, filtered, compose } from './editor.js?v=3';
-import { TEMPLATES, drawTemplate, thumbnail } from './templates.js?v=4';
+import { TEMPLATES, drawTemplate, thumbnail } from './templates.js?v=6';
 
 const $ = id => document.getElementById(id);
 const video = $('video'), view = $('view'), overlay = $('overlay');
@@ -15,7 +15,7 @@ let facing = 'environment', stream = null, live = false;
 let zoom = 1, grid = true;
 let mode = 'idle';           // idle | guiding | framing | ready
 let track = null, box = null, goal = null, reason = '', aligned = 0, lost = 0, anim = null, lastTrack = 0;
-let template = 0, opacity = 70;
+let template = 0, opacity = 70, ghost = true;
 let dirty = true;            // chỉ vẽ lại khi có gì thay đổi, để máy không nóng và lag
 
 function setStatus(text, active = false) {
@@ -56,7 +56,7 @@ function goLive() {
   live = true;
   $('start').hidden = true;
   view.hidden = !still; video.hidden = !!still;
-  $('shutter').disabled = $('suggest').disabled = false;
+  $('shutter').disabled = $('suggest').disabled = $('panelBtn').disabled = false;
   resetGuide(); setZoom(1);
 }
 
@@ -159,7 +159,7 @@ function drawOverlay() {
     }
     octx.stroke();
   }
-  if (template && mode === 'idle') drawTemplate(octx, TEMPLATES[template], w, h, opacity / 100);
+  if (template && mode === 'idle') drawTemplate(octx, TEMPLATES[template], w, h, opacity / 100, ghost);
   if (mode === 'ready') {
     octx.strokeStyle = '#ffcc0a'; octx.lineWidth = 8; octx.setLineDash([]);
     octx.strokeRect(4, 4, w - 8, h - 8);
@@ -259,6 +259,7 @@ $('gridBtn').onclick = e => {
   e.currentTarget.setAttribute('aria-pressed', grid);
 };
 $('suggest').onclick = () => {
+  showPanel(false);
   if (mode === 'idle') beginSuggest();
   else { resetGuide(); setZoom(1); }
 };
@@ -279,10 +280,23 @@ $('templates').replaceChildren(...TEMPLATES.map((t, i) => {
   };
   return b;
 }));
+function showPanel(open) {
+  $('panel').hidden = !open; $('zooms').hidden = open;
+  $('panelBtn').classList.toggle('on', open);
+  $('panelBtn').setAttribute('aria-expanded', open);
+}
+$('panelBtn').onclick = () => showPanel($('panel').hidden);
+$('stage').addEventListener('click', e => { if (!e.target.closest('#panel')) showPanel(false); });
+
 function setOpacity(v) {
   opacity = Math.max(20, Math.min(100, v)); dirty = true;
   $('opVal').textContent = opacity + '%';
 }
+$('ghostBtn').onclick = () => {
+  ghost = !ghost; dirty = true;
+  $('ghostBtn').classList.toggle('on', ghost);
+  $('ghostBtn').setAttribute('aria-pressed', ghost);
+};
 $('opDown').onclick = () => setOpacity(opacity - 10);
 $('opUp').onclick = () => setOpacity(opacity + 10);
 
