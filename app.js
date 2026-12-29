@@ -1,0 +1,351 @@
+import { W, H, suggest, toGray, createTracker } from './composer.js';
+import { FILTERS, FRAMES, filtered, compose } from './editor.js';
+
+const $ = id => document.getElementById(id);
+const video = $('video'), view = $('view'), overlay = $('overlay');
+const vctx = view.getContext('2d'), octx = overlay.getContext('2d');
+const small = document.createElement('canvas');
+small.width = W; small.height = H;
+const sctx = small.getContext('2d', { willReadFrequently: true });
+
+let still = null;            // ảnh mẫu hoặc ảnh mở từ máy; null = dùng camera
+let pan = { x: 0, y: 0 };    // kéo để giả lập lia máy khi dùng ảnh
+let facing = 'environment', stream = null, live = false;
+let zoom = 1, grid = true;
+let mode = 'idle';           // idle | guiding | framing | ready
+let track = null, box = null, reason = '', aligned = 0, lost = 0, anim = null, lastTrack = 0;
+
+function setStatus(text, active = false) {
+  if ($('status').textContent !== text) $('status').textContent = text;
+  $('status').classList.toggle('active', active);
+}
+
+/* ---------- Nguồn hình ---------- */
+async function startCamera() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    setStatus('Trình duyệt chặn camera: cần mở bằng HTTPS hoặc localhost');
+    return;
+  }
+  try {
+    stream?.getTracks().forEach(t => t.stop());
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: facing, width: { ideal: 1920 }, height: { ideal: 1440 } },
+    });
+    video.srcObject = stream;
+    await video.play();
+    still = null;
+    goLive();
+  } catch (e) {
+    setStatus(e.name === 'NotAllowedError' ? 'Bạn chưa cho phép dùng camera'
+      : e.name === 'NotFoundError' ? 'Không tìm thấy camera, hãy thử cảnh mẫu'
+      : 'Không mở được camera: ' + e.message);
+  }
+}
+
+function useStill(source) {
+  stream?.getTracks().forEach(t => t.stop());
+  stream = null; still = source; pan = { x: 0, y: 0 };
+  goLive();
+}
+
+function goLive() {
+  live = true;
+  $('start').hidden = true;
+  $('shutter').disabled = $('suggest').disabled = false;
+  resetGuide(); setZoom(1);
+}
+
+function demoScene() {
+  const c = document.createElement('canvas'); c.width = 1800; c.height = 2400;
+  const x = c.getContext('2d'), sea = 1450;
+  const sky = x.createLinearGradient(0, 0, 0, sea);
+  sky.addColorStop(0, '#14245c'); sky.addColorStop(.6, '#8a4a86'); sky.addColorStop(1, '#ff8a35');
+  x.fillStyle = sky; x.fillRect(0, 0, 1800, sea);
+  const glow = x.createRadialGradient(1150, 1330, 20, 1150, 1330, 480);
+  glow.addColorStop(0, '#fff3b0'); glow.addColorStop(.2, '#ffc04a'); glow.addColorStop(1, '#ff8a3500');
+  x.fillStyle = glow; x.fillRect(0, 0, 1800, sea);
+  const water = x.createLinearGradient(0, sea, 0, 2400);
+  water.addColorStop(0, '#33426e'); water.addColorStop(1, '#0d1226');
+  x.fillStyle = water; x.fillRect(0, sea, 1800, 950);
+  for (let i = 0; i < 60; i++) {
+    x.fillStyle = `rgba(255,190,110,${.5 - i / 130})`;
+    x.fillRect(1150 - 60 - i * 3 + Math.sin(i * 7) * 50, sea + 8 + i * 11, 120 + i * 4, 4);
+  }
+  x.fillStyle = '#0b0d18';
+  x.beginPath(); x.moveTo(760, 1450); x.lineTo(960, 1450); x.lineTo(920, 1500); x.lineTo(790, 1500); x.fill();
+  x.beginPath(); x.moveTo(860, 1440); x.lineTo(860, 1240); x.lineTo(960, 1430); x.fill();
+  return c;
+}
+
+// Vùng 3:4 của nguồn đang hiện trong khung ngắm.
+function sourceRect() {
+  const src = still || video;
+  const sw = still ? src.width : video.videoWidth, sh = still ? src.height : video.videoHeight;
+  if (!sw || !sh) return null;
+  const base = Math.min(sw, sh * 3 / 4) * (still ? 0.6 : 1);
+  const w = base / zoom, h = w * 4 / 3;
+  if (still) {
+    const mx = (sw - w) / 2, my = (sh - h) / 2;
+    pan.x = Math.max(-mx, Math.min(mx, pan.x)); pan.y = Math.max(-my, Math.min(my, pan.y));
+  }
+  return { src, x: (sw - w) / 2 + (still ? pan.x : 0), y: (sh - h) / 2 + (still ? pan.y : 0), w, h };
+}
+
+function drawSource(ctx, w, h) {
+  const r = sourceRect();
+  if (!r) return false;
+  ctx.save();
+  if (!still && facing === 'user') { ctx.translate(w, 0); ctx.scale(-1, 1); }
+  ctx.drawImage(r.src, r.x, r.y, r.w, r.h, 0, 0, w, h);
+  ctx.restore();
+  return true;
+}
+
+function sample() {
+  sctx.drawImage(view, 0, 0, W, H);
+  return sctx.getImageData(0, 0, W, H).data;
+}
+
+/* ---------- Gợi ý góc ---------- */
+function resetGuide() {
+  mode = 'idle'; track = box = anim = null; aligned = lost = 0;
+  $('suggest').textContent = '✦';
+  $('suggest').setAttribute('aria-label', 'Gợi ý góc chụp');
+  $('shutter').classList.remove('ready');
+  setStatus(still ? 'Kéo ảnh để lia máy, bấm ✦ để gợi ý' : 'Hướng máy vào cảnh rồi bấm ✦');
+}
+
+function beginSuggest() {
+  const found = suggest(sample());
+  if (!found) { setStatus('Cảnh quá đơn điệu, thử hướng khác nhé'); return; }
+  track = createTracker(found);
+  box = { x: found.x, y: found.y, w: found.w, h: found.h };
+  reason = found.reason; aligned = lost = 0; mode = 'guiding';
+  $('suggest').textContent = '✕';
+  $('suggest').setAttribute('aria-label', 'Tắt gợi ý');
+}
+
+function updateGuide(now) {
+  if (mode === 'guiding' && now - lastTrack > 50) {
+    lastTrack = now;
+    const t = track(toGray(sample()));
+    lost = t.lost ? lost + 1 : 0;
+    if (lost > 12) { resetGuide(); setStatus('Mất dấu khung hình, bấm ✦ để tìm lại'); return; }
+    for (const k of ['x', 'y']) box[k] += (t[k] - box[k]) * 0.5;
+    const dx = box.x + box.w / 2 - .5, dy = box.y + box.h / 2 - .5;
+    if (Math.hypot(dx, dy) < 0.035) {
+      setStatus('Đúng tâm rồi, giữ yên…', true);
+      if (++aligned > 6) {
+        mode = 'framing';
+        anim = { t0: now, from: zoom, to: Math.min(zoom / box.w, 6), box: { ...box } };
+      }
+    } else {
+      aligned = 0;
+      const h = Math.abs(dx) > .025 ? (dx > 0 ? 'phải' : 'trái') : '';
+      const v = Math.abs(dy) > .025 ? (dy > 0 ? 'xuống' : 'lên') : '';
+      setStatus('Lia máy ' + [h && 'sang ' + h, v].filter(Boolean).join(' và ') , true);
+    }
+  } else if (mode === 'framing') {
+    const p = Math.min(1, (now - anim.t0) / 700), e = p * p * (3 - 2 * p);
+    zoom = anim.from + (anim.to - anim.from) * e;
+    const k = zoom / anim.from, b = anim.box;
+    box = { x: .5 + (b.x - .5) * k, y: .5 + (b.y - .5) * k, w: b.w * k, h: b.h * k };
+    setStatus('Đang căn khung…', true);
+    if (p === 1) {
+      mode = 'ready'; box = null; markZoom();
+      $('shutter').classList.add('ready');
+      setStatus('Đẹp rồi, chụp thôi!', true);
+      navigator.vibrate?.(40);
+    }
+  }
+}
+
+function drawOverlay() {
+  const w = overlay.width, h = overlay.height;
+  octx.clearRect(0, 0, w, h);
+  if (grid) {
+    octx.strokeStyle = 'rgba(255,255,255,.45)'; octx.lineWidth = 1.5; octx.setLineDash([]);
+    octx.beginPath();
+    for (const f of [1 / 3, 2 / 3]) {
+      octx.moveTo(w * f, 0); octx.lineTo(w * f, h);
+      octx.moveTo(0, h * f); octx.lineTo(w, h * f);
+    }
+    octx.stroke();
+  }
+  if (mode === 'ready') {
+    octx.strokeStyle = '#ffcc0a'; octx.lineWidth = 8; octx.setLineDash([]);
+    octx.strokeRect(4, 4, w - 8, h - 8);
+  }
+  if (!box) return;
+  const bx = box.x * w, by = box.y * h, bw = box.w * w, bh = box.h * h;
+  octx.strokeStyle = '#ffcc0a'; octx.lineWidth = 6; octx.setLineDash([]); octx.lineJoin = 'round';
+  octx.strokeRect(bx, by, bw, bh);
+  if (mode !== 'guiding') return;
+  const cx = w / 2, cy = h / 2;
+  octx.lineWidth = 4;
+  octx.beginPath();
+  octx.moveTo(cx - 16, cy); octx.lineTo(cx + 16, cy); octx.moveTo(cx, cy - 16); octx.lineTo(cx, cy + 16);
+  octx.stroke();
+  octx.setLineDash([12, 10]);
+  octx.beginPath(); octx.moveTo(cx, cy); octx.lineTo(bx + bw / 2, by + bh / 2); octx.stroke();
+  octx.setLineDash([]);
+  octx.fillStyle = '#ffcc0a';
+  octx.beginPath(); octx.arc(bx + bw / 2, by + bh / 2, 9, 0, 7); octx.fill();
+
+  octx.font = '600 25px -apple-system, "Segoe UI", sans-serif';
+  const tw = octx.measureText(reason).width + 32;
+  const tx = Math.max(8, Math.min(w - tw - 8, bx + bw / 2 - tw / 2));
+  const ty = Math.max(8, Math.min(h - 52, by + bh + 12));
+  octx.fillStyle = 'rgba(0,0,0,.65)'; octx.fillRect(tx, ty, tw, 42);
+  octx.fillStyle = '#ffcc0a'; octx.textBaseline = 'middle'; octx.fillText(reason, tx + 16, ty + 22);
+}
+
+function loop(now) {
+  if (live && $('editor').hidden && drawSource(vctx, view.width, view.height)) {
+    updateGuide(now); drawOverlay();
+  }
+  requestAnimationFrame(loop);
+}
+
+/* ---------- Nút điều khiển ---------- */
+function markZoom() {
+  for (const b of $('zooms').children) b.classList.toggle('on', Math.abs(b.dataset.zoom - zoom) < 0.01);
+}
+function setZoom(z) { zoom = z; markZoom(); }
+
+$('zooms').onclick = e => {
+  if (!e.target.dataset.zoom || !live) return;
+  resetGuide(); setZoom(+e.target.dataset.zoom);
+};
+$('startBtn').onclick = startCamera;
+$('demoBtn').onclick = () => useStill(demoScene());
+$('flipBtn').onclick = () => { facing = facing === 'user' ? 'environment' : 'user'; startCamera(); };
+$('importBtn').onclick = () => $('file').click();
+$('file').onchange = async e => {
+  const file = e.target.files[0]; e.target.value = '';
+  if (!file) return;
+  const img = new Image(), url = URL.createObjectURL(file);
+  try {
+    img.src = url; await img.decode();
+    const c = document.createElement('canvas'), k = Math.min(1, 3000 / Math.max(img.naturalWidth, img.naturalHeight));
+    c.width = img.naturalWidth * k; c.height = img.naturalHeight * k;
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    useStill(c);
+  } catch { setStatus('Không đọc được ảnh này'); }
+  URL.revokeObjectURL(url);
+};
+$('gridBtn').onclick = e => {
+  grid = !grid;
+  e.currentTarget.classList.toggle('on', grid);
+  e.currentTarget.setAttribute('aria-pressed', grid);
+};
+$('suggest').onclick = () => {
+  if (mode === 'idle') beginSuggest();
+  else { resetGuide(); setZoom(1); }
+};
+
+let drag = null;
+$('stage').onpointerdown = e => { if (still) drag = { x: e.clientX, y: e.clientY }; };
+window.addEventListener('pointermove', e => {
+  if (!drag || !still) return;
+  const k = sourceRect().w / $('stage').clientWidth;
+  pan.x -= (e.clientX - drag.x) * k; pan.y -= (e.clientY - drag.y) * k;
+  drag = { x: e.clientX, y: e.clientY };
+});
+window.addEventListener('pointerup', () => { drag = null; });
+window.addEventListener('pointercancel', () => { drag = null; });
+
+// Thước cân bằng: iPhone phải xin quyền sau một lần chạm.
+let levelOn = false;
+function onMotion(e) {
+  const g = e.accelerationIncludingGravity;
+  if (!g || g.x == null || Math.abs(g.y) < 2) return;
+  const deg = Math.atan(g.x / g.y) * 180 / Math.PI;
+  $('level').hidden = false;
+  $('level').style.transform = `rotate(${deg}deg)`;
+  $('level').classList.toggle('flat', Math.abs(deg) < 1);
+}
+$('levelBtn').onclick = async () => {
+  if (!levelOn) {
+    try {
+      if (window.DeviceMotionEvent?.requestPermission && await DeviceMotionEvent.requestPermission() !== 'granted') {
+        setStatus('Chưa có quyền cảm biến chuyển động'); return;
+      }
+    } catch { setStatus('Không dùng được cảm biến chuyển động'); return; }
+    window.addEventListener('devicemotion', onMotion);
+  } else {
+    window.removeEventListener('devicemotion', onMotion);
+    $('level').hidden = true;
+  }
+  levelOn = !levelOn;
+  $('levelBtn').classList.toggle('on', levelOn);
+  $('levelBtn').setAttribute('aria-pressed', levelOn);
+};
+
+/* ---------- Chụp và chỉnh ảnh ---------- */
+let photo = null, shotAt = null, filterIdx = 0, frame = 'Không', graded = null;
+
+$('shutter').onclick = () => {
+  const r = sourceRect();
+  if (!r) return;
+  const c = document.createElement('canvas');
+  c.width = Math.max(1080, Math.round(r.w)); c.height = Math.round(c.width * 4 / 3);
+  drawSource(c.getContext('2d'), c.width, c.height);
+  photo = c; shotAt = new Date(); filterIdx = 0; frame = 'Không';
+  $('thumb').style.backgroundImage = `url(${filtered(c, FILTERS[0], 120).toDataURL('image/jpeg')})`;
+  $('thumb').disabled = false;
+  openEditor();
+};
+$('thumb').onclick = () => openEditor();
+
+function openEditor() {
+  $('camera').hidden = true; $('editor').hidden = false;
+  $('filters').replaceChildren(...FILTERS.map((f, i) => {
+    const b = document.createElement('button');
+    b.append(filtered(photo, f, 120), f.name);
+    b.onclick = () => { filterIdx = i; graded = null; render(); };
+    return b;
+  }));
+  $('frames').replaceChildren(...FRAMES.map(name => {
+    const b = document.createElement('button');
+    b.textContent = name;
+    b.onclick = () => { frame = name; render(); };
+    return b;
+  }));
+  graded = null; render();
+}
+
+function render() {
+  graded ||= filtered(photo, FILTERS[filterIdx]);
+  compose($('result'), graded, frame, $('caption').value.trim(), shotAt);
+  [...$('filters').children].forEach((b, i) => b.classList.toggle('on', i === filterIdx));
+  [...$('frames').children].forEach((b, i) => b.classList.toggle('on', FRAMES[i] === frame));
+  $('captionRow').hidden = frame !== 'Thông tin';
+}
+$('caption').value = localStorage.getItem('caption') || '';
+$('caption').oninput = () => { localStorage.setItem('caption', $('caption').value); render(); };
+
+function closeEditor() {
+  $('editor').hidden = true; $('camera').hidden = false;
+  if (live) { resetGuide(); setZoom(1); }
+}
+$('discard').onclick = () => {
+  photo = graded = null;
+  $('thumb').style.backgroundImage = ''; $('thumb').disabled = true;
+  closeEditor();
+};
+$('save').onclick = () => $('result').toBlob(async blob => {
+  const file = new File([blob], `goc-dep-${Date.now()}.jpg`, { type: 'image/jpeg' });
+  // Trên điện thoại, bảng chia sẻ có mục "Lưu hình ảnh" vào thư viện.
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); closeEditor(); return; }
+    catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = file.name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  closeEditor();
+}, 'image/jpeg', 0.93);
+
+requestAnimationFrame(loop);
