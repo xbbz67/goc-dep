@@ -105,18 +105,48 @@ const maxZoom = () => !still && hw ? clamp(hw.max / hw.base, 5, 10) : 5;
 const digital = () => still ? zoom : Math.max(1, zoom / (lens * hwNow));
 
 function renderZooms() {
-  const stops = [1, 2, 3, 5];
-  if (minZoom() < 1) stops.unshift(Math.round(minZoom() * 10) / 10);
+  const stops = minZoom() < 1 ? [Math.round(minZoom() * 10) / 10, 1, 2] : [1, 2];
   $('zooms').replaceChildren(...stops.map(z => {
     const b = document.createElement('button'); b.dataset.zoom = z; return b;
   }));
 }
+const zoomText = z => String(Math.round(z * 10) / 10).replace('.', ',');
 function markZoom() {
-  const all = [...$('zooms').children], text = z => String(Math.round(z * 10) / 10).replace('.', ',') + 'x';
+  const all = [...$('zooms').children];
   const at = Math.max(0, all.filter(b => +b.dataset.zoom <= zoom + 0.01).length - 1);
-  all.forEach((b, i) => { b.classList.toggle('on', i === at); b.textContent = text(i === at ? zoom : +b.dataset.zoom); });
+  all.forEach((b, i) => { b.classList.toggle('on', i === at); b.textContent = i === at ? zoomText(zoom) + 'x' : zoomText(+b.dataset.zoom); });
 }
 function setZoom(z) { zoom = clamp(z, minZoom(), maxZoom()); markZoom(); settleSoon(); }
+
+// Thước zoom kiểu iPhone: chạy theo ngón tay, vạch vàng ở giữa là mức hiện tại, tự ẩn khi thả tay.
+const DIAL = 130; // số px để zoom tăng e lần
+let dialTimer = 0;
+const dialMarks = () => [minZoom(), 1, 2, 3, 5, 10].filter((z, i) => i === 0 || (z > minZoom() + 0.01 && z <= maxZoom() + 0.01));
+function showDial() {
+  const c = $('dial'), dpr = window.devicePixelRatio || 1;
+  $('stage').classList.add('dialing');
+  clearTimeout(dialTimer);
+  dialTimer = setTimeout(() => $('stage').classList.remove('dialing'), 900);
+  const w = c.clientWidth, h = c.clientHeight, mid = w / 2;
+  if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+  const x = c.getContext('2d');
+  x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, w, h);
+  const at = z => mid + DIAL * Math.log(z / zoom);
+  x.fillStyle = 'rgba(255,255,255,.6)';
+  for (let z = minZoom(); z <= maxZoom() + 0.001; z += z < 0.995 ? 0.05 : z < 1.995 ? 0.1 : z < 4.995 ? 0.25 : 0.5) {
+    const p = at(z); if (p > 0 && p < w) x.fillRect(p - .5, 40, 1, 9);
+  }
+  x.font = '600 12px -apple-system, "Segoe UI", sans-serif'; x.textAlign = 'center'; x.fillStyle = '#fff';
+  for (const z of dialMarks()) {
+    const p = at(z); if (p < 0 || p > w) continue;
+    x.fillRect(p - 1, 36, 2, 17);
+    if (Math.abs(p - mid) > 34) x.fillText(zoomText(z), p, 28); // nhường chỗ cho số đang chọn
+  }
+  x.fillStyle = '#ffcc0a'; x.fillRect(mid - 1, 32, 2, 24);
+  x.font = '700 16px -apple-system, "Segoe UI", sans-serif'; x.fillText(zoomText(zoom) + 'x', mid, 24);
+}
+// Hít nhẹ vào các mức tròn cho dễ dừng đúng chỗ.
+const snap = z => dialMarks().find(m => Math.abs(Math.log(z / m)) < 0.025) || z;
 
 function settleSoon() {
   if (!settleTimer) settleTimer = setTimeout(() => { settleTimer = 0; settle(); }, 150);
@@ -517,11 +547,11 @@ window.addEventListener('pointermove', e => {
   if (!fingers.has(e.pointerId)) return;
   fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 8) dragged = true;
-  if (pinch) { if (fingers.size === 2) setZoom(pinch.z * spread() / pinch.d); return; }
+  if (pinch) { if (fingers.size === 2) { setZoom(pinch.z * spread() / pinch.d); showDial(); } return; }
   if (slide) {
     const dx = e.clientX - slide.x;
-    if (!slide.moved && Math.abs(dx) > 8) { slide.moved = true; if (mode !== 'idle') resetGuide(); }
-    if (slide.moved) setZoom(slide.z * Math.exp(dx / 110));
+    if (!slide.moved && Math.abs(dx) > 4) { slide.moved = true; if (mode !== 'idle') resetGuide(); }
+    if (slide.moved) { setZoom(snap(slide.z * Math.exp(-dx / DIAL))); showDial(); }
     return;
   }
   if (!drag || !still) return;
@@ -540,7 +570,7 @@ $('stage').addEventListener('wheel', e => {
   if (!live || e.target.closest('.sheet')) return;
   e.preventDefault();
   if (mode !== 'idle') resetGuide();
-  setZoom(zoom * Math.exp(-e.deltaY / 400));
+  setZoom(zoom * Math.exp(-e.deltaY / 400)); showDial();
 }, { passive: false });
 document.addEventListener('gesturestart', e => e.preventDefault()); // Safari phóng to cả trang
 
