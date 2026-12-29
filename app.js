@@ -1,7 +1,8 @@
-import { W, H, suggest, toGray, createTracker } from './composer.js?v=2';
+import { W, H, suggest, toGray, createTracker } from './composer.js?v=11';
 import { FILTERS, FRAMES, filtered, compose } from './editor.js?v=3';
 import { TEMPLATES, drawTemplate, thumbnail } from './templates.js?v=8';
 import { createLive } from './live.js?v=9';
+import { loadVision, findSubjects } from './vision.js?v=10';
 
 const $ = id => document.getElementById(id);
 const video = $('video'), view = $('view'), overlay = $('overlay');
@@ -94,6 +95,7 @@ function goLive() {
   view.hidden = !still; video.hidden = !!still;
   $('shutter').disabled = $('suggest').disabled = $('panelBtn').disabled = $('colorBtn').disabled = false;
   renderZooms(); resetGuide(); setZoom(1);
+  setTimeout(() => loadVision().catch(() => {}), 1500);
 }
 
 /* ---------- Zoom ---------- */
@@ -184,20 +186,51 @@ function resetGuide() {
   mode = 'idle'; track = box = goal = anim = null; aligned = lost = 0; dirty = true;
   $('suggest').textContent = '✦';
   $('suggest').setAttribute('aria-label', 'Gợi ý góc chụp');
-  $('shutter').classList.remove('ready');
+  $('shutter').classList.remove('ready'); $('nextIdea').hidden = true;
   setStatus(template ? TEMPLATES[template].hint : still ? 'Kéo ảnh để lia máy, bấm ✦ để gợi ý' : 'Hướng máy vào cảnh rồi bấm ✦');
 }
 
-function beginSuggest() {
-  const found = suggest(sample());
-  goal = found;
-  if (!found) { setStatus('Cảnh quá đơn điệu, thử hướng khác nhé'); return; }
-  track = createTracker(found);
-  box = { x: found.x, y: found.y, w: found.w, h: found.h };
-  reason = found.reason; aligned = lost = 0; mode = 'guiding';
-  $('suggest').textContent = '✕';
-  $('suggest').setAttribute('aria-label', 'Tắt gợi ý');
+let ideas = [], ideaAt = 0, thinking = false;
+
+async function beginSuggest() {
+  if (thinking) return;
+  thinking = true; $('suggest').disabled = true;
+  let subjects = [];
+  try {
+    setStatus('AI đang xem cảnh…', true);
+    const slow = setTimeout(() => setStatus('Đang tải AI, chỉ lần đầu…', true), 1500);
+    try {
+      const detector = await Promise.race([loadVision(), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 25000))]);
+      if (detector) {
+        const shot = document.createElement('canvas'); shot.width = 480; shot.height = 640;
+        drawSource(shot.getContext('2d'), 480, 640);
+        subjects = await findSubjects(shot);
+      }
+    } catch (e) { console.warn('AI không chạy được, dùng cách cơ bản:', e); }
+    clearTimeout(slow);
+    if (mode !== 'idle' || !$('editor').hidden) return;
+    ideas = suggest(sample(), subjects);
+    if (!ideas.length) { setStatus('Cảnh quá đơn điệu, thử hướng khác nhé'); return; }
+    showIdea(0, 0, 0);
+    $('suggest').textContent = '✕';
+    $('suggest').setAttribute('aria-label', 'Tắt gợi ý');
+  } finally { thinking = false; $('suggest').disabled = false; }
 }
+
+// dx, dy: máy đã lia đi bao nhiêu kể từ lúc phân tích.
+function showIdea(i, dx, dy) {
+  const it = ideas[i];
+  ideaAt = i; goal = { ...it, x: it.x + dx, y: it.y + dy };
+  track = createTracker(it, dx, dy);
+  box = { x: goal.x, y: goal.y, w: it.w, h: it.h };
+  reason = it.reason; aligned = lost = 0; mode = 'guiding';
+  $('nextIdea').hidden = ideas.length < 2;
+  $('nextIdea').textContent = `Góc khác ${i + 1}/${ideas.length}`;
+}
+$('nextIdea').onclick = e => {
+  e.stopPropagation();
+  if (mode === 'guiding') showIdea((ideaAt + 1) % ideas.length, goal.x - ideas[ideaAt].x, goal.y - ideas[ideaAt].y);
+};
 
 function updateGuide(now) {
   if (mode === 'guiding') {
@@ -212,7 +245,7 @@ function updateGuide(now) {
     if (Math.hypot(dx, dy) < 0.035) {
       setStatus('Đúng tâm rồi, giữ yên…', true);
       if (++aligned > 5) {
-        mode = 'framing';
+        mode = 'framing'; $('nextIdea').hidden = true;
         anim = { t0: now, from: zoom, to: Math.min(zoom / box.w, maxZoom()), box: { ...box } };
       }
     } else {
