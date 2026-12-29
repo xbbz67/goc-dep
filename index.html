@@ -9,7 +9,7 @@
 <link rel="icon" type="image/png" href="icon-512.png">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=13">
+<link rel="stylesheet" href="style.css?v=14">
 </head>
 <body>
 <main id="camera" class="screen">
@@ -29,6 +29,7 @@
     <canvas id="overlay" width="720" height="960"></canvas>
     <div id="level" hidden></div>
   <div id="zooms"></div>
+    <canvas id="dial" aria-hidden="true"></canvas>
     <p id="status" role="status">Hướng máy vào cảnh rồi bấm ✦</p>
     <button id="nextIdea" hidden></button>
     <div id="panel" class="sheet" hidden>
@@ -41,6 +42,14 @@
       <h1>Góc Đẹp</h1>
       <p>Camera gợi ý góc chụp</p>
       <button id="startBtn" class="primary">Mở camera</button>
+      <details id="permHelp">
+        <summary>iPhone cứ hỏi quyền camera?</summary>
+        <ol>
+          <li>Mở trang này bằng Safari, bấm biểu tượng <b>bên trái</b> thanh địa chỉ.</li>
+          <li>Chọn <b>Website Settings</b> (Cài đặt trang web). Không thấy thì bấm <b>⋯</b> trước.</li>
+          <li>Mục <b>Camera</b>: đổi <b>Ask</b> (Hỏi) thành <b>Allow</b> (Cho phép).</li>
+        </ol>
+      </details>
     </div>
   </div>
 
@@ -67,6 +76,6 @@
     <button id="save" class="primary">✓ Lưu</button>
   </footer>
 </section>
-<script type="module" src="app.js?v=13"></script>
+<script type="module" src="app.js?v=14"></script>
 </body>
 </html>
