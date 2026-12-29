@@ -84,14 +84,6 @@ function clip(f) {
   return { x, y, w: Math.min(1, f.x + f.w) - x, h: Math.min(1, f.y + f.h) - y };
 }
 
-// False when a frame cuts through a subject; heads must always stay inside.
-function respects(f, s) {
-  const inX = Math.min(f.x + f.w, s.x + s.w / 2) - Math.max(f.x, s.x - s.w / 2);
-  const top = s.y - s.h / 2, inY = Math.min(f.y + f.h, top + s.h) - Math.max(f.y, top);
-  if (inX <= 0 || inY <= 0) return true;
-  const alive = s.kind === 'person' || s.kind === 'animal';
-  return inX > 0.9 * s.w && (alive ? f.y <= Math.max(0, top - 0.02) && inY > 0.5 * s.h : inY > 0.9 * s.h);
-}
 function union(list) {
   const l = Math.min(...list.map(s => s.x - s.w / 2)), r = Math.max(...list.map(s => s.x + s.w / 2));
   const t = Math.min(...list.map(s => s.y - s.h / 2)), b = Math.max(...list.map(s => s.y + s.h / 2));
@@ -104,29 +96,47 @@ function overlap(a, b) {
   return w * h / (a.w * a.h + b.w * b.h - w * h);
 }
 
-// Trả về tối đa 6 góc khác nhau, góc nên chụp nhất đứng đầu. subjects do vision.js tìm ra, có thể rỗng.
-export function suggest(rgba, subjects = []) {
+// Trả về tối đa 6 góc khác nhau, góc nên chụp nhất đứng đầu.
+// subjects: do vision.js tìm ra, chủ thể chính đứng đầu. picked: người dùng tự chạm chọn chủ thể đó.
+export function suggest(rgba, subjects = [], picked = false) {
   const gray = toGray(rgba), ideas = [], main = subjects[0];
   if (main) {
-    const group = subjects.filter(s => s.kind === main.kind);
-    const both = group.length > 1 && place({ ...union(group), name: 'cả nhóm' }, ['đủ mặt trong khung', .82, .5, .54]);
+    const group = subjects.filter(s => s.kind === main.kind && (s.kind !== 'thing' || s.name === main.name)
+      && s.weight > 0.35 * main.weight);
+    const both = !picked && group.length > 1 && place({ ...union(group), name: 'cả nhóm' }, ['đủ hết trong khung', .82, .5, .52]);
     const own = RECIPES[main.kind].map(r => place(main, r)).filter(Boolean);
     if (both) ideas.push(both);
     ideas.push(...own);
     if (!own.length) {
-      const back = { x: main.x - .5, y: main.y - .5, w: 1, h: 1, reason: main.name + ': h\u01a1i g\u1ea7n, l\u00f9i l\u1ea1i m\u1ed9t b\u01b0\u1edbc' };
+      const back = { x: main.x - .5, y: main.y - .5, w: 1, h: 1, reason: main.name + ': hơi gần, lùi lại một bước' };
       if (reachable(back)) ideas.push(back);
     }
-    if (group[1]?.weight > 0.6 * main.weight) ideas.push(...RECIPES[main.kind].slice(0, 2).map(r => place(group[1], r)).filter(Boolean));
+    if (!picked && group[1]?.weight > 0.6 * main.weight)
+      ideas.push(...RECIPES[main.kind].slice(0, 2).map(r => place(group[1], r)).filter(Boolean));
+  } else if (isLandscape(gray)) {
+    ideas.push(...scan(rgba, gray).filter(f => f.line > 0.6).map(f => ({ ...f, reason: 'phong cảnh: chân trời ở 1/3' })));
   }
-  const key = subjects.slice(0, 3), byLook = scan(rgba, gray).filter(f => key.every(s => respects(f, s)));
-  // Có chủ thể thì chen góc theo màu sắc vào sau vài góc đầu, không thì dùng toàn bộ.
-  ideas.splice(main ? 3 : 0, 0, ...byLook.slice(0, main ? 12 : undefined));
   const out = [];
   for (const i of ideas) {
-    if (out.length < 6 && out.every(o => overlap(o, i) < 0.7)) out.push({ ...i, gray });
+    if (out.length < (main ? 6 : 2) && out.every(o => overlap(o, i) < 0.7)) out.push({ ...i, gray });
   }
   return out;
+}
+
+// Chỉ coi là phong cảnh khi nửa trên giống bầu trời: sáng hơn và ít chi tiết hơn hẳn nửa dưới.
+function isLandscape(gray) {
+  const row = findHorizon(gray);
+  if (row < H * .2 || row > H * .85) return false;
+  const stat = (y0, y1) => {
+    let light = 0, edge = 0, n = 0;
+    for (let y = y0; y < y1; y++) for (let x = 1; x < W - 1; x++) {
+      const i = y * W + x;
+      light += gray[i]; edge += Math.abs(gray[i + 1] - gray[i - 1]) + Math.abs(gray[i + W] - gray[i - W]); n++;
+    }
+    return { light: light / n, edge: edge / n };
+  };
+  const sky = stat(1, row - 2), land = stat(row + 2, H - 1);
+  return sky.light > land.light + 8 && sky.edge < 9 && sky.edge < 0.75 * land.edge + 1;
 }
 
 // Chấm điểm mọi khung theo màu sắc, chi tiết, đường chân trời.
@@ -157,7 +167,7 @@ function scan(rgba, gray) {
       const density = Math.min(kept / (scale * scale), 2) / 2; // và loại được bao nhiêu phần thừa
       const score = 1.1 * kept + 0.9 * density + 0.5 * Math.max(thirds, centre) + 0.5 * line;
       all.push({
-        score, x: x / W, y: y / H, w: w / W, h: h / H,
+        score, line, x: x / W, y: y / H, w: w / W, h: h / H,
         reason: line > 0.6 ? '\u0111\u01b0\u1eddng ngang \u1edf 1/3 khung'
           : thirds > centre ? 'chủ thể ở điểm 1/3' : 'chủ thể ở giữa',
       });
