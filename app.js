@@ -1,5 +1,5 @@
 import { W, H, suggest, toGray, createTracker } from './composer.js?v=2';
-import { FILTERS, FRAMES, filtered, compose } from './editor.js?v=2';
+import { FILTERS, FRAMES, filtered, compose } from './editor.js?v=3';
 
 const $ = id => document.getElementById(id);
 const video = $('video'), view = $('view'), overlay = $('overlay');
@@ -13,7 +13,8 @@ let pan = { x: 0, y: 0 };    // kéo để giả lập lia máy khi dùng ảnh
 let facing = 'environment', stream = null, live = false;
 let zoom = 1, grid = true;
 let mode = 'idle';           // idle | guiding | framing | ready
-let track = null, box = null, reason = '', aligned = 0, lost = 0, anim = null, lastTrack = 0;
+let track = null, box = null, goal = null, reason = '', aligned = 0, lost = 0, anim = null, lastTrack = 0;
+let dirty = true;            // chỉ vẽ lại khi có gì thay đổi, để máy không nóng và lag
 
 function setStatus(text, active = false) {
   if ($('status').textContent !== text) $('status').textContent = text;
@@ -30,7 +31,7 @@ async function startCamera() {
     stream?.getTracks().forEach(t => t.stop());
     stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
-      video: { facingMode: facing, width: { ideal: 4032 }, height: { ideal: 3024 } },
+      video: { facingMode: facing, width: { ideal: 1920 }, height: { ideal: 1440 }, frameRate: { ideal: 30 } },
     });
     video.srcObject = stream;
     await video.play();
@@ -52,6 +53,7 @@ function useStill(source) {
 function goLive() {
   live = true;
   $('start').hidden = true;
+  view.hidden = !still; video.hidden = !!still;
   $('shutter').disabled = $('suggest').disabled = false;
   resetGuide(); setZoom(1);
 }
@@ -103,13 +105,13 @@ function drawSource(ctx, w, h) {
 }
 
 function sample() {
-  sctx.drawImage(view, 0, 0, W, H);
+  drawSource(sctx, W, H);
   return sctx.getImageData(0, 0, W, H).data;
 }
 
 /* ---------- Gợi ý góc ---------- */
 function resetGuide() {
-  mode = 'idle'; track = box = anim = null; aligned = lost = 0;
+  mode = 'idle'; track = box = goal = anim = null; aligned = lost = 0; dirty = true;
   $('suggest').textContent = '✦';
   $('suggest').setAttribute('aria-label', 'Gợi ý góc chụp');
   $('shutter').classList.remove('ready');
@@ -118,6 +120,7 @@ function resetGuide() {
 
 function beginSuggest() {
   const found = suggest(sample());
+  goal = found;
   if (!found) { setStatus('Cảnh quá đơn điệu, thử hướng khác nhé'); return; }
   track = createTracker(found);
   box = { x: found.x, y: found.y, w: found.w, h: found.h };
@@ -127,16 +130,18 @@ function beginSuggest() {
 }
 
 function updateGuide(now) {
-  if (mode === 'guiding' && now - lastTrack > 50) {
+  if (mode === 'guiding') {
+    // Khung trượt mượt theo từng khung hình, còn việc dò vị trí chỉ chạy ~14 lần/giây.
+    for (const k of ['x', 'y']) box[k] += (goal[k] - box[k]) * 0.25;
+    if (now - lastTrack < 70) return;
     lastTrack = now;
-    const t = track(toGray(sample()));
-    lost = t.lost ? lost + 1 : 0;
-    if (lost > 12) { resetGuide(); setStatus('Mất dấu khung hình, bấm ✦ để tìm lại'); return; }
-    for (const k of ['x', 'y']) box[k] += (t[k] - box[k]) * 0.5;
+    goal = track(toGray(sample()));
+    lost = goal.lost ? lost + 1 : 0;
+    if (lost > 10) { resetGuide(); setStatus('Mất dấu khung hình, bấm ✦ để tìm lại'); return; }
     const dx = box.x + box.w / 2 - .5, dy = box.y + box.h / 2 - .5;
     if (Math.hypot(dx, dy) < 0.035) {
       setStatus('Đúng tâm rồi, giữ yên…', true);
-      if (++aligned > 6) {
+      if (++aligned > 5) {
         mode = 'framing';
         anim = { t0: now, from: zoom, to: Math.min(zoom / box.w, 6), box: { ...box } };
       }
@@ -155,7 +160,8 @@ function updateGuide(now) {
     if (p === 1) {
       mode = 'ready'; box = null; markZoom();
       $('shutter').classList.add('ready');
-      setStatus('Đẹp rồi, chụp thôi!', true);
+      setStatus(still ? 'Đẹp rồi, chụp thôi!'
+        : `Đẹp rồi! Muốn nét nhất: bấm Camera iPhone, zoom ${zoom.toFixed(1).replace('.', ',')}x`, true);
       navigator.vibrate?.(40);
     }
   }
@@ -202,8 +208,15 @@ function drawOverlay() {
 }
 
 function loop(now) {
-  if (live && $('editor').hidden && drawSource(vctx, view.width, view.height)) {
-    updateGuide(now); drawOverlay();
+  if (live && $('editor').hidden) {
+    if (still) drawSource(vctx, view.width, view.height);
+    if (mode === 'guiding' || mode === 'framing') { updateGuide(now); dirty = true; }
+    if (!still) {
+      // Trình duyệt tự hiện video bằng GPU, không phải chép từng khung sang canvas.
+      const t = `scale(${facing === 'user' ? -zoom : zoom}, ${zoom})`;
+      if (video.style.transform !== t) video.style.transform = t;
+    }
+    if (dirty) { dirty = false; drawOverlay(); }
   }
   requestAnimationFrame(loop);
 }
@@ -222,21 +235,46 @@ $('startBtn').onclick = startCamera;
 $('demoBtn').onclick = () => useStill(demoScene());
 $('flipBtn').onclick = () => { facing = facing === 'user' ? 'environment' : 'user'; startCamera(); };
 $('importBtn').onclick = () => $('file').click();
-$('file').onchange = async e => {
-  const file = e.target.files[0]; e.target.value = '';
-  if (!file) return;
+async function readImage(file, maxSide) {
   const img = new Image(), url = URL.createObjectURL(file);
   try {
     img.src = url; await img.decode();
-    const c = document.createElement('canvas'), k = Math.min(1, 3000 / Math.max(img.naturalWidth, img.naturalHeight));
-    c.width = img.naturalWidth * k; c.height = img.naturalHeight * k;
-    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-    useStill(c);
-  } catch { setStatus('Không đọc được ảnh này'); }
-  URL.revokeObjectURL(url);
+    const c = document.createElement('canvas'), k = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+    c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    return c;
+  } finally { URL.revokeObjectURL(url); }
+}
+$('file').onchange = async e => {
+  const file = e.target.files[0]; e.target.value = '';
+  if (!file) return;
+  try { useStill(await readImage(file, 3000)); } catch { setStatus('Không đọc được ảnh này'); }
 };
+
+// Chụp bằng app Camera của máy: ảnh đủ độ phân giải, có xử lý ảnh của Apple.
+$('nativeBtn').onclick = () => $('nativeFile').click();
+$('nativeFile').onchange = async e => {
+  const file = e.target.files[0]; e.target.value = '';
+  if (!file) return;
+  setStatus('Đang mở ảnh…', true);
+  try { setPhoto(await readImage(file, 4032), 'Camera máy'); }
+  catch { setStatus('Không đọc được ảnh này'); }
+};
+$('nativeFile').addEventListener('cancel', () => reviveCamera());
+
+// Mở Camera máy sẽ làm iPhone ngắt camera của trang web, nên quay lại thì bật lại.
+function reviveCamera() {
+  if (!live || still || document.hidden || !$('editor').hidden) return;
+  const t = stream?.getVideoTracks()[0];
+  if (!t || t.readyState === 'ended' || t.muted) startCamera();
+  else video.play().catch(() => {});
+}
+document.addEventListener('visibilitychange', () => setTimeout(reviveCamera, 600));
+
 $('gridBtn').onclick = e => {
-  grid = !grid;
+  grid = !grid; dirty = true;
   e.currentTarget.classList.toggle('on', grid);
   e.currentTarget.setAttribute('aria-pressed', grid);
 };
@@ -285,8 +323,9 @@ $('levelBtn').onclick = async () => {
 
 /* ---------- Chụp và chỉnh ảnh ---------- */
 let photo = null, shotAt = null, filterIdx = 0, frame = 'Không', graded = null;
+let preview = null;          // bản nhỏ để chỉnh cho mượt; ảnh gốc chỉ xử lý lúc lưu
 
-const MAX_WIDTH = 2400; // stay under the iPhone canvas memory limit
+const MAX_WIDTH = 3024; // stay under the iPhone canvas memory limit
 
 function crop(src, r) {
   const c = document.createElement('canvas');
@@ -329,20 +368,24 @@ $('shutter').onclick = async () => {
   setStatus('\u0110ang ch\u1ee5p, gi\u1eef y\u00ean m\u00e1y\u2026', true);
   const sharp = await takeStill(r);
   $('shutter').disabled = $('suggest').disabled = false;
-  const c = sharp || fallback;
-  $('info').textContent = `${c.width}\u00d7${c.height} \u00b7 ` + (still ? '\u1ea3nh c\u00f3 s\u1eb5n' : sharp ? '\u1ea3nh t\u0129nh' : 'khung video');
+  setPhoto(sharp || fallback, still ? 'ảnh có sẵn' : sharp ? 'ảnh tĩnh' : 'khung video');
+};
+
+function setPhoto(c, source) {
+  $('info').textContent = `${c.width}×${c.height} · ${source}`;
   photo = c; shotAt = new Date(); filterIdx = 0; frame = 'Không';
-  $('thumb').style.backgroundImage = `url(${filtered(c, FILTERS[0], 120).toDataURL('image/jpeg')})`;
+  preview = filtered(c, FILTERS[0], Math.min(1080, c.width));
+  $('thumb').style.backgroundImage = `url(${filtered(preview, FILTERS[0], 120).toDataURL('image/jpeg')})`;
   $('thumb').disabled = false;
   openEditor();
-};
+}
 $('thumb').onclick = () => openEditor();
 
 function openEditor() {
   $('camera').hidden = true; $('editor').hidden = false;
   $('filters').replaceChildren(...FILTERS.map((f, i) => {
     const b = document.createElement('button');
-    b.append(filtered(photo, f, 120), f.name);
+    b.append(filtered(preview, f, 120), f.name);
     b.onclick = () => { filterIdx = i; graded = null; render(); };
     return b;
   }));
@@ -356,8 +399,8 @@ function openEditor() {
 }
 
 function render() {
-  graded ||= filtered(photo, FILTERS[filterIdx]);
-  compose($('result'), graded, frame, $('caption').value.trim(), shotAt);
+  graded ||= filtered(preview, FILTERS[filterIdx]);
+  compose($('result'), graded, frame, $('caption').value.trim(), shotAt, photo);
   [...$('filters').children].forEach((b, i) => b.classList.toggle('on', i === filterIdx));
   [...$('frames').children].forEach((b, i) => b.classList.toggle('on', FRAMES[i] === frame));
   $('captionRow').hidden = frame !== 'Thông tin';
@@ -367,15 +410,22 @@ $('caption').oninput = () => { localStorage.setItem('caption', $('caption').valu
 
 function closeEditor() {
   $('editor').hidden = true; $('camera').hidden = false;
-  if (!still) video.play().catch(() => {});
   if (live) { resetGuide(); setZoom(1); }
+  else setStatus('Hướng máy vào cảnh rồi bấm ✦');
+  reviveCamera();
 }
 $('discard').onclick = () => {
-  photo = graded = null;
+  photo = preview = graded = null;
   $('thumb').style.backgroundImage = ''; $('thumb').disabled = true;
   closeEditor();
 };
-$('save').onclick = () => $('result').toBlob(async blob => {
+$('save').onclick = () => {
+  const full = document.createElement('canvas');
+  compose(full, filtered(photo, FILTERS[filterIdx]), frame, $('caption').value.trim(), shotAt, photo);
+  full.toBlob(blob => { full.width = full.height = 0; saveBlob(blob); }, 'image/jpeg', 0.95);
+};
+async function saveBlob(blob) {
+  if (!blob) { $('info').textContent = 'Không tạo được ảnh, hãy thử lại'; return; }
   const file = new File([blob], `goc-dep-${Date.now()}.jpg`, { type: 'image/jpeg' });
   // Trên điện thoại, bảng chia sẻ có mục "Lưu hình ảnh" vào thư viện.
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
@@ -386,6 +436,6 @@ $('save').onclick = () => $('result').toBlob(async blob => {
   a.href = URL.createObjectURL(blob); a.download = file.name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   closeEditor();
-}, 'image/jpeg', 0.95);
+}
 
 requestAnimationFrame(loop);
