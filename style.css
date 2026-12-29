@@ -46,7 +46,6 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 #info { color: var(--muted); font-size: 12px; }
 #zooms { position: absolute; left: 0; right: 0; bottom: 8px; display: flex; justify-content: center; gap: 6px; }
 #zooms button { width: 44px; height: 44px; border-radius: 50%; background: rgba(28,28,30,.75); color: #fff; font-size: 13px; }
-#nativeBtn { height: 36px; padding: 0 14px; border-radius: 18px; font-size: 13px; white-space: nowrap; background: var(--accent); color: #000; font-weight: 600; }
 #zooms .on { color: var(--accent); background: #3a3000; }
 
 .controls { justify-content: space-around; }
@@ -84,3 +83,4 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 #panel .strip .on { color: var(--accent); }
 #ghostBtn { width: auto !important; padding: 0 14px; font-size: 13px !important; color: var(--muted); }
 #ghostBtn.on { color: var(--accent); }
+#start img { border-radius: 22px; }
