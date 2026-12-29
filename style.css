@@ -37,7 +37,9 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 #stage.wide { height: auto; width: 100%; }
 #video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
 #stage > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-#overlay { pointer-events: none; }
+#overlay, #cover { pointer-events: none; }
+#cover.blur { filter: blur(10px); scale: 1.06; }
+#cover.gone { opacity: 0; transition: opacity .24s ease-out; }
 /* Safari có thanh địa chỉ nên màn hình thấp: hàng nút trên nằm đè lên ảnh để khung ngắm vẫn to */
 @media (min-aspect-ratio: 11/20) {
   #camera { --chrome: 136px; }
@@ -136,9 +138,24 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 #update .primary { padding: 10px 20px; }
 #updateLater { width: 44px; height: 44px; color: var(--muted); }
 
+/* ---------- Chuyển động ---------- */
+@keyframes rise { from { opacity: 0; translate: 0 28px; } }
+@keyframes pop { from { opacity: 0; translate: 0 6px; scale: .96; } }
+@keyframes show { from { opacity: 0; scale: .985; } }
+.sheet { animation: rise .3s cubic-bezier(.2, .9, .25, 1); transition: opacity .18s, translate .22s ease-in, display .22s; transition-behavior: allow-discrete; }
+.sheet[hidden] { opacity: 0; translate: 0 28px; pointer-events: none; }
+#reco, #nextIdea, #update, #status.good { animation: pop .24s cubic-bezier(.2, .9, .25, 1); }
+#editor, #movie { animation: show .24s ease-out; }
+.icon, .disc, #suggest, #seg button, #ratios button, #zooms button, .strip button, .rounds svg { transition: background-color .18s, color .18s, scale .12s; }
+.icon:active, .disc:active, #suggest:active, #reco:active, #nextIdea:active, .primary:active, .ghost:active, .strip button:active, .rounds button:active svg { scale: .94; }
+#shutter { transition: border-radius .15s, transform .1s, box-shadow .2s; }
+@media (prefers-reduced-motion: reduce) { *, *::after { animation: none !important; transition: none !important; } }
+
 /* ---------- Chỉnh ảnh ---------- */
 #resultWrap { position: relative; flex: 1; min-height: 0; width: 100%; display: flex; align-items: center; justify-content: center; }
 #result { max-width: 100%; max-height: 100%; -webkit-touch-callout: none; }
+#clip { position: absolute; object-fit: cover; pointer-events: none; }
+#liveTag { position: absolute; left: 8px; top: 8px; height: 36px; padding: 0 14px; border-radius: 18px; background: rgba(0,0,0,.6); color: var(--accent); font-size: 13px; font-weight: 600; touch-action: none; -webkit-touch-callout: none; }
 #info { color: var(--muted); font-size: 12px; text-align: center; }
 .strip { width: 100%; display: flex; gap: 10px; overflow-x: auto; flex: none; padding: 3px; scrollbar-width: none; }
 .strip button { flex: none; padding: 1px 6px; color: var(--muted); font-size: 12px; border-radius: 8px; }

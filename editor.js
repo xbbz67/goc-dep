@@ -17,8 +17,19 @@ export function brighten(f, ev) {
 export const FRAMES =['Không', 'Trắng', 'Giấy', 'Thông tin', 'Ngày'];
 
 function applyFilter(ctx, w, h, f) {
-  if (!f.contrast) return;
+  if (!f.contrast && !f.lut) return;
   const img = ctx.getImageData(0, 0, w, h), d = img.data;
+  if (f.lut) { // màu do AI chỉnh (tone.js): bảng tra từng kênh, rồi làm tươi những chỗ còn nhạt, da người thì nhẹ tay
+    const [R, G, B] = f.lut;
+    for (let i = 0; i < d.length; i += 4) {
+      const r = R[d[i]], g = G[d[i + 1]], b = B[d[i + 2]], l = 0.299 * r + 0.587 * g + 0.114 * b;
+      const span = Math.max(r, g, b) - Math.min(r, g, b), skin = r > g && g > b && r - g > 8 && r - b < 110;
+      const s = 1 + f.vib * (1 - span / 255) * (skin ? .35 : 1);
+      d[i] = l + (r - l) * s; d[i + 1] = l + (g - l) * s; d[i + 2] = l + (b - l) * s;
+    }
+    ctx.putImageData(img, 0, 0);
+    return;
+  }
   const [gr, gg, gb] = f.gain || [1, 1, 1], fade = f.fade || 0;
   const tone = v => (v - 128) * f.contrast + 128 + fade;
   for (let i = 0; i < d.length; i += 4) {

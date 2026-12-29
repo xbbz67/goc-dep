@@ -1,5 +1,5 @@
-import { createAI } from './vision-core.js?v=16';
-import { nameOf, sceneOf } from './labels.js?v=16';
+import { createAI } from './vision-core.js?v=17';
+import { nameOf, sceneOf } from './labels.js?v=17';
 
 // Hai AI của Google, đã train sẵn: EfficientDet-Lite2 tìm vị trí (80 loại), EfficientNet-Lite2 đọc tên và
 // khung cảnh (1.000 loại). Chạy ngay trên máy: ảnh không được gửi đi đâu.
@@ -29,7 +29,7 @@ let loading = null;
 export let background = false;
 function startWorker() {
   return new Promise((yes, no) => {
-    const w = new Worker(new URL('./vision-worker.js?v=16', import.meta.url), { type: 'module' });
+    const w = new Worker(new URL('./vision-worker.js?v=17', import.meta.url), { type: 'module' });
     const waiting = new Map(); let n = 0;
     const timer = setTimeout(() => { w.terminate(); no(new Error('worker timeout')); }, 45000);
     w.onerror = e => { clearTimeout(timer); w.terminate(); no(new Error(e.message || 'worker error')); };

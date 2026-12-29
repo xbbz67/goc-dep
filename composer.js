@@ -201,37 +201,45 @@ function scan(rgba, gray) {
 
 // Bám vùng đã chọn bằng cách so khớp mẫu quanh vị trí trước đó.
 export function createTracker(target, dx = 0, dy = 0) {
-  const seen = clip(target), ox = target.x - seen.x, oy = target.y - seen.y;
+  const seen = clip(target);
   const w = Math.min(W, Math.round(seen.w * W)), h = Math.min(H, Math.round(seen.h * H));
   const sx = Math.min(W - w, Math.round(seen.x * W)), sy = Math.min(H - h, Math.round(seen.y * H));
+  const ox = target.x - sx / W, oy = target.y - sy / H; // bù phần làm tròn và phần tràn mép
   let x = sx + Math.round(dx * W), y = sy + Math.round(dy * H);
   const tpl = new Float32Array(w * h);
   for (let j = 0; j < h; j++) for (let i = 0; i < w; i++)
     tpl[j * w + i] = target.gray[(sy + j) * W + sx + i];
 
-  function error(gray, px, py) {
+  function error(gray, px, py, step = 2) {
     // Khung có thể tràn mép: chỉ so phần còn nhìn thấy.
     let n = 0, ma = 0, mb = 0;
     const i0 = Math.max(0, -px), i1 = Math.min(w, W - px);
     const j0 = Math.max(0, -py), j1 = Math.min(h, H - py);
-    for (let j = j0; j < j1; j += 2) for (let i = i0; i < i1; i += 2) {
+    for (let j = j0; j < j1; j += step) for (let i = i0; i < i1; i += step) {
       ma += tpl[j * w + i]; mb += gray[(py + j) * W + px + i]; n++;
     }
-    if (n < w * h / 10) return Infinity;
+    if (n * step * step < w * h * .4) return Infinity;
     const shift = (mb - ma) / n; // bù khi máy tự đổi sáng
     let e = 0;
-    for (let j = j0; j < j1; j += 2) for (let i = i0; i < i1; i += 2)
+    for (let j = j0; j < j1; j += step) for (let i = i0; i < i1; i += step)
       e += Math.abs(gray[(py + j) * W + px + i] - tpl[j * w + i] - shift);
     return e / n;
   }
 
   return gray => {
+    // Dò thô trước (nhảy hai ô, lấy ít điểm), rồi dò kỹ quanh chỗ cũ và hai chỗ khớp nhất: nhẹ hơn nhiều lần so với dò hết.
+    const rough = [];
+    for (let dy = -8; dy <= 8; dy += 2) for (let dx = -8; dx <= 8; dx += 2) rough.push([error(gray, x + dx, y + dy, 4), x + dx, y + dy]);
+    rough.sort((a, b) => a[0] - b[0]);
     let bx = x, by = y, be = error(gray, x, y);
-    for (let dy = -7; dy <= 7; dy++) for (let dx = -7; dx <= 7; dx++) {
-      const e = error(gray, x + dx, y + dy);
-      if (e < be) { be = e; bx = x + dx; by = y + dy; }
+    for (const [, cx, cy] of [[0, x, y], ...rough.slice(0, 2)]) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const e = error(gray, cx + dx, cy + dy);
+      if (e < be) { be = e; bx = cx + dx; by = cy + dy; }
     }
     x = bx; y = by;
-    return { x: x / W + ox, y: y / H + oy, w: target.w, h: target.h, lost: be > 28 };
+    // Vị trí thật nằm giữa hai ô: khớp parabol qua sai số hai bên để khung trượt êm, không nhảy từng ô.
+    const between = (a, b) => { const k = a + b - 2 * be; return isFinite(k) && k > 1e-3 ? Math.max(-.5, Math.min(.5, (a - b) / (2 * k))) : 0; };
+    const fx = between(error(gray, x - 1, y), error(gray, x + 1, y)), fy = between(error(gray, x, y - 1), error(gray, x, y + 1));
+    return { x: (x + fx) / W + ox, y: (y + fy) / H + oy, w: target.w, h: target.h, lost: be > 28 };
   };
 }
