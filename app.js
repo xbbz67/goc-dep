@@ -1,6 +1,6 @@
 import { W, H, suggest, toGray, createTracker } from './composer.js?v=2';
 import { FILTERS, FRAMES, filtered, compose } from './editor.js?v=3';
-import { TEMPLATES, drawTemplate, thumbnail } from './templates.js?v=6';
+import { TEMPLATES, drawTemplate, thumbnail } from './templates.js?v=8';
 
 const $ = id => document.getElementById(id);
 const video = $('video'), view = $('view'), overlay = $('overlay');
@@ -24,26 +24,61 @@ function setStatus(text, active = false) {
 }
 
 /* ---------- Nguồn hình ---------- */
+let opening = false;
+let lens = 1;                // 1 = ống kính chính, 0.5 = góc siêu rộng
+let hw = null, hwNow = 1;    // zoom phần cứng nếu máy hỗ trợ, và mức đang áp dụng
+let mainId = null, ultraId = null;
+let settling = false, settleTimer = 0, pinch = null;
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+async function openStream(pick) {
+  const ask = () => navigator.mediaDevices.getUserMedia({
+    audio: false,
+    video: { ...pick, width: { ideal: 1920 }, height: { ideal: 1440 }, frameRate: { ideal: 30 } },
+  });
+  const old = stream;
+  let next;
+  // Xin luồng mới trước khi tắt luồng cũ: đang có quyền thì trình duyệt không hỏi lại.
+  try { next = await ask(); } catch (e) {
+    if (!old || e.name === 'NotAllowedError') throw e;
+    old.getTracks().forEach(t => t.stop()); // có máy chỉ cho mở một camera một lúc
+    next = await ask();
+  }
+  stream = next;
+  video.srcObject = next;
+  old?.getTracks().forEach(t => t.stop());
+  await video.play();
+}
+
+// Web không đọc được tên máy, nên hỏi thẳng camera xem có những ống kính và mức zoom nào.
+async function readLenses() {
+  const t = stream.getVideoTracks()[0], s = t.getSettings?.() || {}, z = t.getCapabilities?.().zoom;
+  lens = hwNow = 1; ultraId = null; mainId = s.deviceId;
+  hw = z && z.max > z.min ? { min: z.min, max: z.max, base: s.zoom || Math.max(1, z.min) } : null;
+  if (facing === 'environment' && !(hw && hw.min / hw.base < 0.7)) {
+    const all = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+    ultraId = all.find(d => d.kind === 'videoinput' && d.deviceId !== mainId
+      && /ultra|siêu rộng|cực rộng/i.test(d.label))?.deviceId || null;
+  }
+}
+
 async function startCamera() {
+  if (opening) return;
   if (!navigator.mediaDevices?.getUserMedia) {
     setStatus('Trình duyệt chặn camera: cần mở bằng HTTPS hoặc localhost');
     return;
   }
+  opening = true;
   try {
-    stream?.getTracks().forEach(t => t.stop());
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: { facingMode: facing, width: { ideal: 1920 }, height: { ideal: 1440 }, frameRate: { ideal: 30 } },
-    });
-    video.srcObject = stream;
-    await video.play();
+    await openStream({ facingMode: facing });
+    await readLenses();
     still = null;
     goLive();
   } catch (e) {
     setStatus(e.name === 'NotAllowedError' ? 'Bạn chưa cho phép dùng camera'
-      : e.name === 'NotFoundError' ? 'Kh\u00f4ng t\u00ecm th\u1ea5y camera, h\u00e3y m\u1edf \u1ea3nh c\u00f3 s\u1eb5n'
+      : e.name === 'NotFoundError' ? 'Không tìm thấy camera, hãy mở ảnh có sẵn'
       : 'Không mở được camera: ' + e.message);
-  }
+  } finally { opening = false; }
 }
 
 function useStill(source) {
@@ -57,7 +92,61 @@ function goLive() {
   $('start').hidden = true;
   view.hidden = !still; video.hidden = !!still;
   $('shutter').disabled = $('suggest').disabled = $('panelBtn').disabled = false;
-  resetGuide(); setZoom(1);
+  renderZooms(); resetGuide(); setZoom(1);
+}
+
+/* ---------- Zoom ---------- */
+const minZoom = () => still ? 1 : hw && hw.min / hw.base < 0.7 ? hw.min / hw.base : ultraId ? 0.5 : 1;
+const maxZoom = () => !still && hw ? clamp(hw.max / hw.base, 5, 10) : 5;
+// Phần zoom số còn lại sau khi trừ phần ống kính và phần cứng đã làm.
+const digital = () => still ? zoom : Math.max(1, zoom / (lens * hwNow));
+
+function renderZooms() {
+  const stops = [1, 2, 3, 5];
+  if (minZoom() < 1) stops.unshift(Math.round(minZoom() * 10) / 10);
+  $('zooms').replaceChildren(...stops.map(z => {
+    const b = document.createElement('button'); b.dataset.zoom = z; return b;
+  }));
+}
+function markZoom() {
+  const all = [...$('zooms').children], text = z => String(Math.round(z * 10) / 10).replace('.', ',') + 'x';
+  const at = Math.max(0, all.filter(b => +b.dataset.zoom <= zoom + 0.01).length - 1);
+  all.forEach((b, i) => { b.classList.toggle('on', i === at); b.textContent = text(i === at ? zoom : +b.dataset.zoom); });
+}
+function setZoom(z) { zoom = clamp(z, minZoom(), maxZoom()); markZoom(); settleSoon(); }
+
+function settleSoon() {
+  if (!settleTimer) settleTimer = setTimeout(() => { settleTimer = 0; settle(); }, 150);
+}
+// Zoom số phản hồi ngay theo ngón tay; hàm này chuyển dần sang ống kính/phần cứng để ảnh nét hơn.
+async function settle() {
+  if (still || !stream || mode === 'guiding' || mode === 'framing') return;
+  if (settling || opening) { settleSoon(); return; }
+  settling = true;
+  const target = zoom, wide = !!ultraId && target < 0.98;
+  try {
+    if (wide !== lens < 1) {
+      if (pinch) return; // đổi ống kính sau khi nhấc tay, tránh giật giữa chừng
+      opening = true;
+      try {
+        await openStream({ deviceId: { exact: wide ? ultraId : mainId } });
+        lens = wide ? 0.5 : 1; hwNow = 1;
+      } catch {
+        ultraId = null; lens = 1; hwNow = 1; renderZooms();
+        opening = false; startCamera();
+      } finally { opening = false; }
+    } else if (hw && lens === 1) {
+      const f = clamp(target, hw.min / hw.base, hw.max / hw.base);
+      if (Math.abs(f - hwNow) > 0.02) {
+        const t = stream.getVideoTracks()[0];
+        try {
+          await t.applyConstraints({ advanced: [{ zoom: hw.base * f }] });
+          hwNow = (t.getSettings().zoom || hw.base * f) / hw.base;
+        } catch { hw = null; renderZooms(); markZoom(); }
+      }
+    }
+  } finally { settling = false; }
+  if (zoom !== target) settleSoon();
 }
 
 // Vùng 3:4 của nguồn đang hiện trong khung ngắm.
@@ -66,7 +155,7 @@ function sourceRect() {
   const sw = still ? src.width : video.videoWidth, sh = still ? src.height : video.videoHeight;
   if (!sw || !sh) return null;
   const base = Math.min(sw, sh * 3 / 4) * (still ? 0.6 : 1);
-  const w = base / zoom, h = w * 4 / 3;
+  const w = base / digital(), h = w * 4 / 3;
   if (still) {
     const mx = (sw - w) / 2, my = (sh - h) / 2;
     pan.x = Math.max(-mx, Math.min(mx, pan.x)); pan.y = Math.max(-my, Math.min(my, pan.y));
@@ -123,7 +212,7 @@ function updateGuide(now) {
       setStatus('Đúng tâm rồi, giữ yên…', true);
       if (++aligned > 5) {
         mode = 'framing';
-        anim = { t0: now, from: zoom, to: Math.min(zoom / box.w, 6), box: { ...box } };
+        anim = { t0: now, from: zoom, to: Math.min(zoom / box.w, maxZoom()), box: { ...box } };
       }
     } else {
       aligned = 0;
@@ -138,10 +227,9 @@ function updateGuide(now) {
     box = { x: .5 + (b.x - .5) * k, y: .5 + (b.y - .5) * k, w: b.w * k, h: b.h * k };
     setStatus('Đang căn khung…', true);
     if (p === 1) {
-      mode = 'ready'; box = null; markZoom();
+      mode = 'ready'; box = null; markZoom(); settleSoon();
       $('shutter').classList.add('ready');
-      setStatus(still ? 'Đẹp rồi, chụp thôi!'
-        : `Đẹp rồi! Muốn nét nhất: bấm Camera iPhone, zoom ${zoom.toFixed(1).replace('.', ',')}x`, true);
+      setStatus('Đẹp rồi, chụp thôi!', true);
       navigator.vibrate?.(40);
     }
   }
@@ -194,7 +282,7 @@ function loop(now) {
     if (mode === 'guiding' || mode === 'framing') { updateGuide(now); dirty = true; }
     if (!still) {
       // Trình duyệt tự hiện video bằng GPU, không phải chép từng khung sang canvas.
-      const t = `scale(${facing === 'user' ? -zoom : zoom}, ${zoom})`;
+      const t = `scale(${facing === 'user' ? -digital() : digital()}, ${digital()})`;
       if (video.style.transform !== t) video.style.transform = t;
     }
     if (dirty) { dirty = false; drawOverlay(); }
@@ -203,15 +291,6 @@ function loop(now) {
 }
 
 /* ---------- Nút điều khiển ---------- */
-function markZoom() {
-  for (const b of $('zooms').querySelectorAll('[data-zoom]')) b.classList.toggle('on', Math.abs(b.dataset.zoom - zoom) < 0.01);
-}
-function setZoom(z) { zoom = z; markZoom(); }
-
-$('zooms').onclick = e => {
-  if (!e.target.dataset.zoom || !live) return;
-  resetGuide(); setZoom(+e.target.dataset.zoom);
-};
 $('startBtn').onclick = startCamera;
 $('flipBtn').onclick = () => { facing = facing === 'user' ? 'environment' : 'user'; startCamera(); };
 $('importBtn').onclick = () => $('file').click();
@@ -233,25 +312,16 @@ $('file').onchange = async e => {
   try { useStill(await readImage(file, 3000)); } catch { setStatus('Không đọc được ảnh này'); }
 };
 
-// Chụp bằng app Camera của máy: ảnh đủ độ phân giải, có xử lý ảnh của Apple.
-$('nativeBtn').onclick = () => $('nativeFile').click();
-$('nativeFile').onchange = async e => {
-  const file = e.target.files[0]; e.target.value = '';
-  if (!file) return;
-  setStatus('Đang mở ảnh…', true);
-  try { setPhoto(await readImage(file, 4032), 'Camera máy'); }
-  catch { setStatus('Không đọc được ảnh này'); }
-};
-$('nativeFile').addEventListener('cancel', () => reviveCamera());
-
-// Mở Camera máy sẽ làm iPhone ngắt camera của trang web, nên quay lại thì bật lại.
-function reviveCamera() {
+// iPhone may cut the camera while the page is in the background.
+function reviveCamera(again = true) {
   if (!live || still || document.hidden || !$('editor').hidden) return;
   const t = stream?.getVideoTracks()[0];
-  if (!t || t.readyState === 'ended' || t.muted) startCamera();
+  // A muted track usually resumes by itself; asking again could show the permission prompt.
+  if (t?.muted && t.readyState === 'live' && again) setTimeout(() => reviveCamera(false), 2500);
+  else if (!t || t.readyState === 'ended' || t.muted) startCamera();
   else video.play().catch(() => {});
 }
-document.addEventListener('visibilitychange', () => setTimeout(reviveCamera, 600));
+document.addEventListener('visibilitychange', () => setTimeout(() => reviveCamera(), 600));
 
 $('gridBtn').onclick = e => {
   grid = !grid; dirty = true;
@@ -275,6 +345,7 @@ $('templates').replaceChildren(...TEMPLATES.map((t, i) => {
     resetGuide();
     [...$('templates').children].forEach((x, j) => x.classList.toggle('on', j === i));
     $('opacity').hidden = i === 0;
+    $('ghostBtn').hidden = !!t.p;
     const s = $('templates');
     s.scrollTo({ left: b.offsetLeft - s.offsetLeft - (s.clientWidth - b.offsetWidth) / 2, behavior: 'smooth' });
   };
@@ -300,16 +371,54 @@ $('ghostBtn').onclick = () => {
 $('opDown').onclick = () => setOpacity(opacity - 10);
 $('opUp').onclick = () => setOpacity(opacity + 10);
 
-let drag = null;
-$('stage').onpointerdown = e => { if (still) drag = { x: e.clientX, y: e.clientY }; };
+// Một ngón: kéo ảnh có sẵn. Hai ngón: chụm để zoom. Vuốt ngang hàng nút zoom: zoom bằng một tay.
+let drag = null, slide = null;
+const fingers = new Map();
+const spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y) || 1; };
+$('stage').addEventListener('pointerdown', e => {
+  if (!live || e.target.closest('#panel')) return;
+  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (fingers.size === 2) {
+    drag = slide = null;
+    if (mode !== 'idle') resetGuide();
+    pinch = { d: spread(), z: zoom };
+  } else if (e.target.closest('#zooms')) slide = { x: e.clientX, z: zoom, moved: false };
+  else if (still) drag = { x: e.clientX, y: e.clientY };
+});
 window.addEventListener('pointermove', e => {
+  if (!fingers.has(e.pointerId)) return;
+  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch) { if (fingers.size === 2) setZoom(pinch.z * spread() / pinch.d); return; }
+  if (slide) {
+    const dx = e.clientX - slide.x;
+    if (!slide.moved && Math.abs(dx) > 8) { slide.moved = true; if (mode !== 'idle') resetGuide(); }
+    if (slide.moved) setZoom(slide.z * Math.exp(dx / 110));
+    return;
+  }
   if (!drag || !still) return;
   const k = sourceRect().w / $('stage').clientWidth;
   pan.x -= (e.clientX - drag.x) * k; pan.y -= (e.clientY - drag.y) * k;
   drag = { x: e.clientX, y: e.clientY };
 });
-window.addEventListener('pointerup', () => { drag = null; });
-window.addEventListener('pointercancel', () => { drag = null; });
+function lift(e) {
+  fingers.delete(e.pointerId);
+  drag = null;
+  if (pinch && fingers.size < 2) { pinch = null; settleSoon(); }
+}
+window.addEventListener('pointerup', lift);
+window.addEventListener('pointercancel', lift);
+$('stage').addEventListener('wheel', e => {
+  if (!live || e.target.closest('#panel')) return;
+  e.preventDefault();
+  if (mode !== 'idle') resetGuide();
+  setZoom(zoom * Math.exp(-e.deltaY / 400));
+}, { passive: false });
+document.addEventListener('gesturestart', e => e.preventDefault()); // Safari phóng to cả trang
+
+$('zooms').onclick = e => {
+  if (!e.target.dataset.zoom || !live || slide?.moved) return;
+  resetGuide(); setZoom(+e.target.dataset.zoom);
+};
 
 // Thước cân bằng: iPhone phải xin quyền sau một lần chạm.
 let levelOn = false;
@@ -378,6 +487,7 @@ async function takeStill(r) {
 }
 
 $('shutter').onclick = async () => {
+  if (opening) return;
   const r = sourceRect();
   if (!r) return;
   const fallback = crop(r.src, r); // grabbed first, so the moment is never lost
@@ -456,3 +566,7 @@ async function saveBlob(blob) {
 }
 
 requestAnimationFrame(loop);
+
+// Already allowed: open the camera straight away.
+navigator.permissions?.query({ name: 'camera' })
+  .then(p => { if (p.state === 'granted' && !live) startCamera(); }).catch(() => {});
