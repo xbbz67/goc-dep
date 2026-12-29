@@ -1,8 +1,8 @@
-import { W, H, suggest, toGray, createTracker } from './composer.js?v=11';
+import { W, H, suggest, toGray, createTracker } from './composer.js?v=12';
 import { FILTERS, FRAMES, filtered, compose } from './editor.js?v=3';
 import { TEMPLATES, drawTemplate, thumbnail } from './templates.js?v=8';
 import { createLive } from './live.js?v=9';
-import { loadVision, findSubjects } from './vision.js?v=10';
+import { loadVision, findSubjects } from './vision.js?v=13';
 
 const $ = id => document.getElementById(id);
 const video = $('video'), view = $('view'), overlay = $('overlay');
@@ -183,54 +183,101 @@ function sample() {
 
 /* ---------- Gợi ý góc ---------- */
 function resetGuide() {
-  mode = 'idle'; track = box = goal = anim = null; aligned = lost = 0; dirty = true;
+  mode = 'idle'; track = box = goal = anim = null; aligned = lost = 0; dirty = true; wantTap = false;
   $('suggest').textContent = '✦';
   $('suggest').setAttribute('aria-label', 'Gợi ý góc chụp');
   $('shutter').classList.remove('ready'); $('nextIdea').hidden = true;
+  $('zooms').hidden = !$('panel').hidden || !$('colorPanel').hidden;
   setStatus(template ? TEMPLATES[template].hint : still ? 'Kéo ảnh để lia máy, bấm ✦ để gợi ý' : 'Hướng máy vào cảnh rồi bấm ✦');
 }
 
 let ideas = [], ideaAt = 0, thinking = false;
+let subjects = [], subjectAt = { x: 0, y: 0 }; // subjectAt: vị trí góc đang gợi ý lúc phân tích
+let wantTap = false;                           // AI không nhận ra gì, chờ người dùng chạm chọn
 
-async function beginSuggest() {
+async function look() {
+  await Promise.race([loadVision(), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 25000))]);
+  const shot = document.createElement('canvas'); shot.width = 480; shot.height = 640;
+  drawSource(shot.getContext('2d'), 480, 640);
+  return findSubjects(shot);
+}
+
+// tap: chỗ người dùng vừa chạm khi app đang hỏi muốn chụp gì.
+async function beginSuggest(tap = null) {
   if (thinking) return;
   thinking = true; $('suggest').disabled = true;
-  let subjects = [];
+  let found = [];
   try {
     setStatus('AI đang xem cảnh…', true);
     const slow = setTimeout(() => setStatus('Đang tải AI, chỉ lần đầu…', true), 1500);
-    try {
-      const detector = await Promise.race([loadVision(), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 25000))]);
-      if (detector) {
-        const shot = document.createElement('canvas'); shot.width = 480; shot.height = 640;
-        drawSource(shot.getContext('2d'), 480, 640);
-        subjects = await findSubjects(shot);
-      }
-    } catch (e) { console.warn('AI không chạy được, dùng cách cơ bản:', e); }
+    try { found = await look(); } catch (e) { console.warn('AI không chạy được:', e); }
     clearTimeout(slow);
     if (mode !== 'idle' || !$('editor').hidden) return;
-    ideas = suggest(sample(), subjects);
-    if (!ideas.length) { setStatus('Cảnh quá đơn điệu, thử hướng khác nhé'); return; }
-    showIdea(0, 0, 0);
-    $('suggest').textContent = '✕';
-    $('suggest').setAttribute('aria-label', 'Tắt gợi ý');
+    subjects = found;
+    if (tap) pickAt(tap.x, tap.y);
+    // Chỉ thấy đồ nền (lò nướng, ghế…) thì hỏi, không đoán bừa.
+    else if (subjects[0]?.minor || !propose(false)) {
+      wantTap = true;
+      setStatus('Chưa rõ bạn muốn chụp gì.\nChạm vào vật đó nhé', true);
+    }
   } finally { thinking = false; $('suggest').disabled = false; }
 }
 
-// dx, dy: máy đã lia đi bao nhiêu kể từ lúc phân tích.
+function propose(picked) {
+  const list = suggest(sample(), subjects, picked);
+  if (!list.length) return false;
+  ideas = list; wantTap = false;
+  showIdea(0, 0, 0);
+  $('suggest').textContent = '✕';
+  $('suggest').setAttribute('aria-label', 'Tắt gợi ý');
+  return true;
+}
+
+// Máy đã lia đi bao nhiêu kể từ lúc phân tích.
+const drift = () => mode === 'guiding' ? { x: goal.x - subjectAt.x, y: goal.y - subjectAt.y } : { x: 0, y: 0 };
+
 function showIdea(i, dx, dy) {
   const it = ideas[i];
-  ideaAt = i; goal = { ...it, x: it.x + dx, y: it.y + dy };
+  ideaAt = i; subjectAt = { x: it.x, y: it.y }; goal = { ...it, x: it.x + dx, y: it.y + dy };
   track = createTracker(it, dx, dy);
   box = { x: goal.x, y: goal.y, w: it.w, h: it.h };
-  reason = it.reason; aligned = lost = 0; mode = 'guiding';
+  reason = it.reason[0].toUpperCase() + it.reason.slice(1); aligned = lost = 0; mode = 'guiding'; $('zooms').hidden = true;
   $('nextIdea').hidden = ideas.length < 2;
   $('nextIdea').textContent = `Góc khác ${i + 1}/${ideas.length}`;
 }
 $('nextIdea').onclick = e => {
   e.stopPropagation();
-  if (mode === 'guiding') showIdea((ideaAt + 1) % ideas.length, goal.x - ideas[ideaAt].x, goal.y - ideas[ideaAt].y);
+  if (mode !== 'guiding') return;
+  const d = drift(); showIdea((ideaAt + 1) % ideas.length, d.x, d.y);
 };
+
+// Chạm vào một vật để lấy nó làm chủ thể; chạm chỗ AI không biết thì lấy vùng quanh ngón tay.
+function pickAt(x, y) {
+  const d = drift();
+  subjects = subjects.map(s => ({ ...s, x: s.x + d.x, y: s.y + d.y }));
+  const hit = subjects.filter(s => Math.abs(x - s.x) < s.w / 2 && Math.abs(y - s.y) < s.h / 2)
+    .sort((a, b) => a.w * a.h - b.w * b.h)[0]
+    || { kind: 'thing', name: 'vật bạn chọn', x, y, w: .3, h: .28, weight: 1 };
+  subjects = [hit, ...subjects.filter(s => s !== hit && s.name !== 'vật bạn chọn')];
+  if (!propose(true)) { resetGuide(); wantTap = true; setStatus('Vật này sát mép quá, lia máy lại gần rồi chạm lần nữa', true); }
+}
+
+// Chỉ ghi tên lên từng vật, không vẽ ô, để khung vàng là khung duy nhất trên màn hình.
+function drawSubjects(w, h) {
+  const d = drift();
+  octx.save();
+  octx.font = '600 24px -apple-system, "Segoe UI", sans-serif'; octx.textBaseline = 'middle'; octx.textAlign = 'center';
+  const placed = [];
+  subjects.forEach((s, i) => {
+    const x = (s.x + d.x) * w, y = (s.y + d.y) * h, tw = octx.measureText(s.name).width + 28;
+    if (i > 4 || (i && s.weight < 0.12 * subjects[0].weight)) return;
+    if (placed.some(p => Math.abs(p.x - x) < (p.tw + tw) / 2 && Math.abs(p.y - y) < 44)) return;
+    placed.push({ x, y, tw });
+    octx.fillStyle = i ? 'rgba(0,0,0,.55)' : '#fff'; octx.fillRect(x - tw / 2, y - 19, tw, 38);
+    octx.fillStyle = i ? '#fff' : '#000'; octx.fillText(s.name, x, y + 1);
+  });
+  octx.restore();
+}
 
 function updateGuide(now) {
   if (mode === 'guiding') {
@@ -245,14 +292,14 @@ function updateGuide(now) {
     if (Math.hypot(dx, dy) < 0.035) {
       setStatus('Đúng tâm rồi, giữ yên…', true);
       if (++aligned > 5) {
-        mode = 'framing'; $('nextIdea').hidden = true;
+        mode = 'framing'; $('nextIdea').hidden = true; $('zooms').hidden = false;
         anim = { t0: now, from: zoom, to: Math.min(zoom / box.w, maxZoom()), box: { ...box } };
       }
     } else {
       aligned = 0;
       const h = Math.abs(dx) > .025 ? (dx > 0 ? 'phải' : 'trái') : '';
       const v = Math.abs(dy) > .025 ? (dy > 0 ? 'xuống' : 'lên') : '';
-      setStatus('Lia máy ' + [h && 'sang ' + h, v].filter(Boolean).join(' và ') , true);
+      setStatus(reason + '\nLia máy ' + [h && 'sang ' + h, v].filter(Boolean).join(' và ')  + ' t\u1edbi ch\u1ea5m v\u00e0ng', true);
     }
   } else if (mode === 'framing') {
     const p = Math.min(1, (now - anim.t0) / 700), e = p * p * (3 - 2 * p);
@@ -287,6 +334,7 @@ function drawOverlay() {
     octx.strokeRect(4, 4, w - 8, h - 8);
   }
   if (!box) return;
+  if (mode === 'guiding') drawSubjects(w, h);
   const bx = box.x * w, by = box.y * h, bw = box.w * w, bh = box.h * h;
   octx.strokeStyle = '#ffcc0a'; octx.lineWidth = 6; octx.setLineDash([]); octx.lineJoin = 'round';
   octx.strokeRect(bx, by, bw, bh);
@@ -301,13 +349,6 @@ function drawOverlay() {
   octx.setLineDash([]);
   octx.fillStyle = '#ffcc0a';
   octx.beginPath(); octx.arc(bx + bw / 2, by + bh / 2, 9, 0, 7); octx.fill();
-
-  octx.font = '600 25px -apple-system, "Segoe UI", sans-serif';
-  const tw = octx.measureText(reason).width + 32;
-  const tx = Math.max(8, Math.min(w - tw - 8, bx + bw / 2 - tw / 2));
-  const ty = Math.max(8, Math.min(h - 52, by + bh + 12));
-  octx.fillStyle = 'rgba(0,0,0,.65)'; octx.fillRect(tx, ty, tw, 42);
-  octx.fillStyle = '#ffcc0a'; octx.textBaseline = 'middle'; octx.fillText(reason, tx + 16, ty + 22);
 }
 
 function loop(now) {
@@ -428,13 +469,20 @@ $('colorBtn').onclick = () => $('colorPanel').hidden ? openColors() : showPanel(
 // which: 'panel' (mẫu), 'colorPanel' (màu) hoặc false để đóng hết.
 function showPanel(which) {
   $('panel').hidden = which !== 'panel'; $('colorPanel').hidden = which !== 'colorPanel';
-  $('zooms').hidden = !!which;
+  $('zooms').hidden = !!which || mode === 'guiding';
   $('panelBtn').classList.toggle('on', which === 'panel');
   $('panelBtn').setAttribute('aria-expanded', which === 'panel');
   $('colorBtn').setAttribute('aria-expanded', which === 'colorPanel');
 }
 $('panelBtn').onclick = () => showPanel($('panel').hidden && 'panel');
-$('stage').addEventListener('click', e => { if (!e.target.closest('.sheet')) showPanel(false); });
+$('stage').addEventListener('click', e => {
+  if (e.target.closest('.sheet, #zooms, #start')) return;
+  if (!$('panel').hidden || !$('colorPanel').hidden) { showPanel(false); return; }
+  if (!live || dragged || !(mode === 'guiding' || (mode === 'idle' && wantTap))) return;
+  const r = $('stage').getBoundingClientRect();
+  const at = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+  if (mode === 'guiding') pickAt(at.x, at.y); else beginSuggest(at);
+});
 
 function setOpacity(v) {
   opacity = Math.max(20, Math.min(100, v)); dirty = true;
@@ -450,12 +498,15 @@ $('opUp').onclick = () => setOpacity(opacity + 10);
 
 // Một ngón: kéo ảnh có sẵn. Hai ngón: chụm để zoom. Vuốt ngang hàng nút zoom: zoom bằng một tay.
 let drag = null, slide = null;
+let dragged = false, downAt = null; // tach cu cham khoi cu keo
 const fingers = new Map();
 const spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y) || 1; };
 $('stage').addEventListener('pointerdown', e => {
   if (!live || e.target.closest('.sheet')) return;
   fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (fingers.size === 1) { downAt = { x: e.clientX, y: e.clientY }; dragged = false; }
   if (fingers.size === 2) {
+    dragged = true;
     drag = slide = null;
     if (mode !== 'idle') resetGuide();
     pinch = { d: spread(), z: zoom };
@@ -465,6 +516,7 @@ $('stage').addEventListener('pointerdown', e => {
 window.addEventListener('pointermove', e => {
   if (!fingers.has(e.pointerId)) return;
   fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 8) dragged = true;
   if (pinch) { if (fingers.size === 2) setZoom(pinch.z * spread() / pinch.d); return; }
   if (slide) {
     const dx = e.clientX - slide.x;
