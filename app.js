@@ -1,5 +1,6 @@
 import { W, H, suggest, toGray, createTracker } from './composer.js?v=2';
 import { FILTERS, FRAMES, filtered, compose } from './editor.js?v=3';
+import { TEMPLATES, drawTemplate, thumbnail } from './templates.js?v=4';
 
 const $ = id => document.getElementById(id);
 const video = $('video'), view = $('view'), overlay = $('overlay');
@@ -14,6 +15,7 @@ let facing = 'environment', stream = null, live = false;
 let zoom = 1, grid = true;
 let mode = 'idle';           // idle | guiding | framing | ready
 let track = null, box = null, goal = null, reason = '', aligned = 0, lost = 0, anim = null, lastTrack = 0;
+let template = 0, opacity = 70;
 let dirty = true;            // chỉ vẽ lại khi có gì thay đổi, để máy không nóng và lag
 
 function setStatus(text, active = false) {
@@ -39,7 +41,7 @@ async function startCamera() {
     goLive();
   } catch (e) {
     setStatus(e.name === 'NotAllowedError' ? 'Bạn chưa cho phép dùng camera'
-      : e.name === 'NotFoundError' ? 'Không tìm thấy camera, hãy thử cảnh mẫu'
+      : e.name === 'NotFoundError' ? 'Kh\u00f4ng t\u00ecm th\u1ea5y camera, h\u00e3y m\u1edf \u1ea3nh c\u00f3 s\u1eb5n'
       : 'Không mở được camera: ' + e.message);
   }
 }
@@ -56,28 +58,6 @@ function goLive() {
   view.hidden = !still; video.hidden = !!still;
   $('shutter').disabled = $('suggest').disabled = false;
   resetGuide(); setZoom(1);
-}
-
-function demoScene() {
-  const c = document.createElement('canvas'); c.width = 1800; c.height = 2400;
-  const x = c.getContext('2d'), sea = 1450;
-  const sky = x.createLinearGradient(0, 0, 0, sea);
-  sky.addColorStop(0, '#14245c'); sky.addColorStop(.6, '#8a4a86'); sky.addColorStop(1, '#ff8a35');
-  x.fillStyle = sky; x.fillRect(0, 0, 1800, sea);
-  const glow = x.createRadialGradient(1150, 1330, 20, 1150, 1330, 480);
-  glow.addColorStop(0, '#fff3b0'); glow.addColorStop(.2, '#ffc04a'); glow.addColorStop(1, '#ff8a3500');
-  x.fillStyle = glow; x.fillRect(0, 0, 1800, sea);
-  const water = x.createLinearGradient(0, sea, 0, 2400);
-  water.addColorStop(0, '#33426e'); water.addColorStop(1, '#0d1226');
-  x.fillStyle = water; x.fillRect(0, sea, 1800, 950);
-  for (let i = 0; i < 60; i++) {
-    x.fillStyle = `rgba(255,190,110,${.5 - i / 130})`;
-    x.fillRect(1150 - 60 - i * 3 + Math.sin(i * 7) * 50, sea + 8 + i * 11, 120 + i * 4, 4);
-  }
-  x.fillStyle = '#0b0d18';
-  x.beginPath(); x.moveTo(760, 1450); x.lineTo(960, 1450); x.lineTo(920, 1500); x.lineTo(790, 1500); x.fill();
-  x.beginPath(); x.moveTo(860, 1440); x.lineTo(860, 1240); x.lineTo(960, 1430); x.fill();
-  return c;
 }
 
 // Vùng 3:4 của nguồn đang hiện trong khung ngắm.
@@ -115,7 +95,7 @@ function resetGuide() {
   $('suggest').textContent = '✦';
   $('suggest').setAttribute('aria-label', 'Gợi ý góc chụp');
   $('shutter').classList.remove('ready');
-  setStatus(still ? 'Kéo ảnh để lia máy, bấm ✦ để gợi ý' : 'Hướng máy vào cảnh rồi bấm ✦');
+  setStatus(template ? TEMPLATES[template].hint : still ? 'Kéo ảnh để lia máy, bấm ✦ để gợi ý' : 'Hướng máy vào cảnh rồi bấm ✦');
 }
 
 function beginSuggest() {
@@ -179,6 +159,7 @@ function drawOverlay() {
     }
     octx.stroke();
   }
+  if (template && mode === 'idle') drawTemplate(octx, TEMPLATES[template], w, h, opacity / 100);
   if (mode === 'ready') {
     octx.strokeStyle = '#ffcc0a'; octx.lineWidth = 8; octx.setLineDash([]);
     octx.strokeRect(4, 4, w - 8, h - 8);
@@ -223,7 +204,7 @@ function loop(now) {
 
 /* ---------- Nút điều khiển ---------- */
 function markZoom() {
-  for (const b of $('zooms').children) b.classList.toggle('on', Math.abs(b.dataset.zoom - zoom) < 0.01);
+  for (const b of $('zooms').querySelectorAll('[data-zoom]')) b.classList.toggle('on', Math.abs(b.dataset.zoom - zoom) < 0.01);
 }
 function setZoom(z) { zoom = z; markZoom(); }
 
@@ -232,7 +213,6 @@ $('zooms').onclick = e => {
   resetGuide(); setZoom(+e.target.dataset.zoom);
 };
 $('startBtn').onclick = startCamera;
-$('demoBtn').onclick = () => useStill(demoScene());
 $('flipBtn').onclick = () => { facing = facing === 'user' ? 'environment' : 'user'; startCamera(); };
 $('importBtn').onclick = () => $('file').click();
 async function readImage(file, maxSide) {
@@ -282,6 +262,29 @@ $('suggest').onclick = () => {
   if (mode === 'idle') beginSuggest();
   else { resetGuide(); setZoom(1); }
 };
+
+/* ---------- Mẫu bố cục ---------- */
+$('templates').replaceChildren(...TEMPLATES.map((t, i) => {
+  const b = document.createElement('button');
+  b.append(thumbnail(t), t.name);
+  b.classList.toggle('on', i === 0);
+  b.onclick = () => {
+    template = i;
+    if (mode !== 'idle') setZoom(1);
+    resetGuide();
+    [...$('templates').children].forEach((x, j) => x.classList.toggle('on', j === i));
+    $('opacity').hidden = i === 0;
+    const s = $('templates');
+    s.scrollTo({ left: b.offsetLeft - s.offsetLeft - (s.clientWidth - b.offsetWidth) / 2, behavior: 'smooth' });
+  };
+  return b;
+}));
+function setOpacity(v) {
+  opacity = Math.max(20, Math.min(100, v)); dirty = true;
+  $('opVal').textContent = opacity + '%';
+}
+$('opDown').onclick = () => setOpacity(opacity - 10);
+$('opUp').onclick = () => setOpacity(opacity + 10);
 
 let drag = null;
 $('stage').onpointerdown = e => { if (still) drag = { x: e.clientX, y: e.clientY }; };
@@ -410,7 +413,7 @@ $('caption').oninput = () => { localStorage.setItem('caption', $('caption').valu
 
 function closeEditor() {
   $('editor').hidden = true; $('camera').hidden = false;
-  if (live) { resetGuide(); setZoom(1); }
+  if (live) { if (mode !== 'idle') setZoom(1); resetGuide(); }
   else setStatus('Hướng máy vào cảnh rồi bấm ✦');
   reviveCamera();
 }
