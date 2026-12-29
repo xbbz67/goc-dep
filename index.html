@@ -9,34 +9,55 @@
 <link rel="icon" type="image/png" href="icon-512.png">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=14">
+<link rel="stylesheet" href="style.css?v=15">
 </head>
 <body>
+<div id="update" role="status" hidden>
+  <span>Có bản mới</span>
+  <button id="updateBtn" class="primary">Cập nhật</button>
+  <button id="updateLater" aria-label="Để sau">✕</button>
+</div>
+
 <main id="camera" class="screen">
   <header class="bar">
-    <button id="gridBtn" class="icon on" aria-label="Bật tắt lưới" aria-pressed="true">▦</button>
-    <button id="levelBtn" class="icon" aria-label="Bật tắt thước cân bằng" aria-pressed="false">—</button>
-    <span class="grow"></span>
-    <button id="colorBtn" class="icon" aria-label="M&#224;u &#7843;nh" aria-expanded="false" disabled><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8.5" r="5"/><circle cx="8" cy="15" r="5"/><circle cx="16" cy="15" r="5"/></svg></button>
-    <button id="importBtn" class="icon" aria-label="Mở ảnh có sẵn"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M4 18l5-4 3 2 4-5 5 5"/></svg></button>
-    <input id="file" type="file" accept="image/*" hidden>
+    <button id="liveBtn" class="icon" aria-label="Bật tắt ảnh Live" aria-pressed="false" disabled><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="2.6" fill="currentColor"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="10" stroke-dasharray="1.2 2.3"/></svg></button>
+    <button id="gridBtn" class="icon" aria-label="Bật tắt lưới" aria-pressed="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="6" cy="6" r="1.8"/><circle cx="12" cy="6" r="1.8"/><circle cx="18" cy="6" r="1.8"/><circle cx="6" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="18" cy="12" r="1.8"/><circle cx="6" cy="18" r="1.8"/><circle cx="12" cy="18" r="1.8"/><circle cx="18" cy="18" r="1.8"/></svg></button>
+    <button id="suggest" aria-label="Gợi ý góc chụp" disabled>✦ Gợi ý góc</button>
+    <button id="flashBtn" class="icon" aria-label="Bật tắt đèn" aria-pressed="false" disabled><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M13 3L6 13.5h5L10 21l8-11h-5.5z"/><path class="slash" d="M4 4l16 16"/></svg></button>
+    <button id="panelBtn" class="icon" aria-label="Mẫu bố cục" aria-expanded="false" disabled><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="9" r="2.5"/><circle cx="14.5" cy="15" r="3"/></svg></button>
   </header>
 
-  <div id="stage">
-    <video id="video" playsinline muted autoplay></video>
-    <canvas id="view"width="720" height="960"></canvas>
-    <canvas id="live" width="720" height="960" hidden></canvas>
-    <canvas id="overlay" width="720" height="960"></canvas>
-    <div id="level" hidden></div>
-  <div id="zooms"></div>
-    <canvas id="dial" aria-hidden="true"></canvas>
-    <p id="status" role="status">Hướng máy vào cảnh rồi bấm ✦</p>
-    <button id="nextIdea" hidden></button>
+  <div id="finder">
+    <div id="stage">
+      <video id="video" playsinline muted autoplay></video>
+      <canvas id="view" width="720" height="960"></canvas>
+      <canvas id="live" width="720" height="960" hidden></canvas>
+      <canvas id="overlay" width="720" height="960"></canvas>
+      <div id="level" hidden><i></i><i></i><i></i></div>
+      <div id="count" aria-live="assertive" hidden></div>
+      <button id="reco" hidden></button>
+      <div id="zooms"></div>
+      <canvas id="dial" aria-hidden="true"></canvas>
+      <p id="status" role="status">Hướng máy vào cảnh rồi bấm ✦</p>
+      <button id="nextIdea" hidden></button>
+    </div>
+
     <div id="panel" class="sheet" hidden>
-      <div id="opacity" hidden><button id="ghostBtn" class="on" aria-pressed="true">H&#236;nh m&#7901;</button><button id="opDown" aria-label="M&#7901; h&#417;n">&minus;</button><span id="opVal">70%</span><button id="opUp" aria-label="&#272;&#7853;m h&#417;n">+</button></div>
+      <div id="opacity" hidden><button id="ghostBtn" class="on" aria-pressed="true">Hình mờ</button><button id="opDown" aria-label="Mờ hơn">&minus;</button><span id="opVal">70%</span><button id="opUp" aria-label="Đậm hơn">+</button></div>
       <div id="templates" class="strip"></div>
     </div>
     <div id="colorPanel" class="sheet" hidden><div id="colors" class="strip"></div></div>
+    <div id="tools" class="sheet" hidden>
+      <div id="ratios" role="group" aria-label="Tỉ lệ ảnh"></div>
+      <label id="evRow" hidden>Sáng <input id="ev" type="range" min="-2" max="2" step="0.1" value="0"><output id="evVal">0</output></label>
+      <div class="rounds">
+        <button id="beautyBtn" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18.5 15l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z"/></svg><span>Mịn da</span></button>
+        <button id="timerBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 13V8.5M9.5 2.5h5"/></svg><span id="timerText">Hẹn giờ</span></button>
+        <button id="evBtn" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3L7 7M17 17l1.7 1.7M18.7 5.3L17 7M7 17l-1.7 1.7"/></svg><span>Sáng</span></button>
+        <button id="colorBtn" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="5"/><circle cx="8" cy="15" r="5"/><circle cx="16" cy="15" r="5"/></svg><span>Màu</span></button>
+      </div>
+    </div>
+
     <div id="start">
       <img src="icon-180.png" alt="" width="96" height="96">
       <h1>Góc Đẹp</h1>
@@ -51,19 +72,34 @@
         </ol>
       </details>
     </div>
+
+    <div id="settings" class="sheet" hidden>
+      <button id="autoBtn" class="row" role="switch" aria-checked="true"><span>AI tự gợi ý cái đẹp để chụp</span><i></i></button>
+      <button id="tipsBtn" class="row" role="switch" aria-checked="true"><span>Mẹo chụp</span><i></i></button>
+      <button id="levelBtn" class="row" role="switch" aria-checked="false"><span>Thước cân bằng</span><i></i></button>
+      <button id="importBtn" class="row"><span>Mở ảnh có sẵn</span></button>
+      <button id="checkBtn" class="row"><span>Kiểm tra bản mới</span><small id="version"></small></button>
+    </div>
   </div>
 
-  <footer class="bar controls">
-    <button id="thumb" aria-label="Xem ảnh vừa chụp" disabled></button>
-    <button id="panelBtn" class="icon" aria-label="M&#7851;u b&#7889; c&#7909;c" aria-expanded="false" disabled><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2.5"/><circle cx="14.5" cy="15" r="3"/></svg></button>
-    <button id="shutter" aria-label="Chụp" disabled></button>
-    <button id="suggest" aria-label="Gợi ý góc chụp" disabled>✦</button>
-    <button id="flipBtn" class="icon" aria-label="Đổi camera trước sau"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14-4L4 9M4 4v5h5M4 13a8 8 0 0 0 14 4l2-2M20 20v-5h-5"/></svg></button>
+  <footer>
+    <div class="bar controls">
+      <button id="thumb" aria-label="Album">Album</button>
+      <button id="shutter" aria-label="Chụp" disabled></button>
+      <button id="toolsBtn" class="disc" aria-label="Tuỳ chỉnh" aria-expanded="false" disabled><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 7h9M18 7h3M3 17h3M12 17h9"/><circle cx="15" cy="7" r="2.6"/><circle cx="9" cy="17" r="2.6"/></svg></button>
+    </div>
+    <div class="bar modes">
+      <button id="setBtn" class="disc small" aria-label="Cài đặt" aria-expanded="false"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M10.3 2.8h3.4l.5 2.6 2 1.1 2.5-.9 1.7 3-2 1.7v2.4l2 1.7-1.7 3-2.5-.9-2 1.1-.5 2.6h-3.4l-.5-2.6-2-1.1-2.5.9-1.7-3 2-1.7v-2.4l-2-1.7 1.7-3 2.5.9 2-1.1z"/></svg></button>
+      <div id="seg" role="group" aria-label="Chế độ"><button id="photoMode" class="on" aria-pressed="true">Ảnh</button><button id="videoMode" aria-pressed="false" disabled>Video</button></div>
+      <button id="flipBtn" class="disc small" aria-label="Đổi camera trước sau"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14-4L4 9M4 4v5h5M4 13a8 8 0 0 0 14 4l2-2M20 20v-5h-5"/></svg></button>
+    </div>
   </footer>
+  <input id="file" type="file" accept="image/*" hidden>
 </main>
+<div id="flash" hidden></div>
 
 <section id="editor" class="screen" hidden>
-  <div id="resultWrap"><canvas id="result"></canvas></div>
+  <div id="resultWrap"><canvas id="result"></canvas><video id="clip" playsinline muted loop hidden></video><button id="liveTag" hidden>◎ LIVE · giữ để xem</button></div>
   <p id="info"></p>
   <div id="filters" class="strip"></div>
   <div id="frames" class="strip"></div>
@@ -73,9 +109,19 @@
   <footer class="bar">
     <button id="discard" class="ghost">Bỏ ảnh</button>
     <span class="grow"></span>
+    <button id="saveLive" class="ghost" hidden>Lưu Live</button>
     <button id="save" class="primary">✓ Lưu</button>
   </footer>
 </section>
-<script type="module" src="app.js?v=14"></script>
+
+<section id="movie" class="screen" hidden>
+  <div class="fill"><video id="movieView" playsinline controls loop></video></div>
+  <footer class="bar">
+    <button id="movieDrop" class="ghost">Bỏ video</button>
+    <span class="grow"></span>
+    <button id="movieSave" class="primary">✓ Lưu</button>
+  </footer>
+</section>
+<script type="module" src="app.js?v=15"></script>
 </body>
 </html>

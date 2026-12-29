@@ -8,7 +8,13 @@ export const FILTERS = [
   { name: 'Phim cũ', gain: [1.08, 1.02, 0.86], contrast: 0.9, sat: 0.75, fade: 16 },
   { name: 'Đen trắng', contrast: 1.15, sat: 0 },
 ];
-export const FRAMES = ['Không', 'Trắng', 'Giấy', 'Thông tin', 'Ngày'];
+// Cộng thêm độ sáng (ev, mỗi nấc sáng gấp khoảng 1,4 lần) vào một màu.
+export function brighten(f, ev) {
+  if (!ev) return f;
+  const k = 2 ** (ev / 2);
+  return { contrast: 1, sat: 1, ...f, gain: (f.gain || [1, 1, 1]).map(v => v * k) };
+}
+export const FRAMES =['Không', 'Trắng', 'Giấy', 'Thông tin', 'Ngày'];
 
 function applyFilter(ctx, w, h, f) {
   if (!f.contrast) return;

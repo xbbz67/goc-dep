@@ -45,23 +45,62 @@ function findHorizon(gray) {
 const near = (d, width) => Math.exp(-(d * d) / (2 * width * width));
 
 // Công thức bố cục theo loại chủ thể: [tên, chủ thể chiếm bao nhiêu khung, tâm ngang, tâm dọc, phần thân lấy].
+// Độ lớn và vị trí lấy từ thống kê 411 ảnh được bình chọn đẹp trên Wikimedia Commons; kiểu hay gặp nhất đứng đầu.
 const RECIPES = {
   person: [
-    ['toàn thân, lệch phải', .62, .667, .58], ['toàn thân, lệch trái', .62, .333, .58],
-    ['toàn thân, chính giữa', .74, .5, .54], ['nửa người', .8, .5, .58, .55],
-    ['nửa người, lệch 1/3', .7, .62, .6, .55], ['nhỏ giữa cảnh rộng', .38, .5, .68],
+    ['toàn thân, chính giữa', .7, .5, .52], ['nửa người', .9, .5, .56, .55],
+    ['toàn thân, lệch phải', .6, .64, .56], ['toàn thân, lệch trái', .6, .36, .56],
+    ['nửa người, lệch 1/3', .86, .4, .58, .55], ['nhỏ giữa cảnh rộng', .38, .4, .6],
   ],
   food: [
-    ['cận món', .72, .5, .5], ['chừa trống bên trái', .42, .667, .5], ['chừa trống phía trên', .45, .5, .66],
-    ['góc 1/3 trên', .38, .64, .36], ['góc 1/3 dưới', .38, .36, .64],
+    ['cận món', .8, .49, .51], ['chừa trống bên trái', .4, .62, .52], ['chừa trống phía trên', .42, .5, .66],
+    ['góc 1/3 trên', .35, .62, .36], ['góc 1/3 dưới', .38, .36, .64],
   ],
   animal: [
-    ['cận mặt', .8, .5, .55, .6], ['chính giữa', .66, .5, .54], ['lệch phải', .5, .64, .58], ['lệch trái', .5, .36, .58],
+    ['lấy trọn, chính giữa', .72, .51, .52], ['lùi rộng, lệch trái nhẹ', .46, .44, .5], ['cận mặt', .85, .5, .55, .6], ['lệch phải', .46, .62, .56],
   ],
   thing: [
-    ['chính giữa', .66, .5, .52], ['lệch phải 1/3', .45, .65, .58], ['lệch trái 1/3', .45, .35, .58], ['chừa trống phía trên', .42, .5, .68],
+    ['cận, chính giữa', .74, .5, .51], ['chừa trống phía trên', .4, .48, .66], ['lệch phải 1/3', .42, .64, .58], ['lệch trái 1/3', .42, .36, .58],
   ],
 };
+
+// Khung hiện tại đã đúng một công thức nào chưa? Đúng thì khen luôn, khỏi bắt lia máy.
+export function framedWell(s) {
+  if (s.kind === 'person' && s.y + s.h / 2 > .97)
+    return s.h > .74 && s.h < .97 && s.w < .95 && (Math.abs(s.x - .5) < .08 || Math.abs(s.x - .4) < .04);
+  return s.w < .96 && RECIPES[s.kind].some(([, fill, ax, ay, part = 1]) => {
+    const h = s.h * part, y = s.y - s.h / 2 + h / 2;
+    return part === 1 && Math.abs(h / fill - 1) < .14 && Math.abs(s.x - ax) < .06 && Math.abs(y - ay) < .06;
+  });
+}
+
+// Ánh sáng chung và ánh sáng trên chủ thể, 0..255.
+export function lightOf(rgba, s) {
+  let all = 0, own = 0, n = 0;
+  toGray(rgba).forEach((v, i) => {
+    all += v / (W * H);
+    if (s && Math.abs((i % W + .5) / W - s.x) < s.w / 2 && Math.abs((Math.floor(i / W) + .5) / H - s.y) < s.h / 2) { own += v; n++; }
+  });
+  return { mean: all, subject: n ? own / n : all };
+}
+
+// Vật nào đáng chụp nhất: to, rõ, và màu nổi hẳn so với nền.
+export function mostStriking(rgba, subjects) {
+  const n = W * H, mean = [0, 0, 0];
+  for (let i = 0; i < n * 4; i++) if (i % 4 < 3) mean[i % 4] += rgba[i] / n;
+  const pop = s => {
+    let far = 0, colour = 0, k = 0;
+    for (let y = Math.max(0, Math.floor((s.y - s.h / 2) * H)); y < Math.min(H, (s.y + s.h / 2) * H); y++)
+      for (let x = Math.max(0, Math.floor((s.x - s.w / 2) * W)); x < Math.min(W, (s.x + s.w / 2) * W); x++) {
+        const i = (y * W + x) * 4, r = rgba[i], g = rgba[i + 1], b = rgba[i + 2];
+        far += Math.hypot(r - mean[0], g - mean[1], b - mean[2]); colour += Math.max(r, g, b) - Math.min(r, g, b); k++;
+      }
+    return k ? 1 + (far + .6 * colour) / k / 100 : 0;
+  };
+  return subjects.filter(s => !s.minor && s.score > .42 && s.w * s.h > .012)
+    .map(s => ({ s, v: s.weight * pop(s) })).sort((a, b) => b.v - a.v)[0]?.s || null;
+}
+export const hasLandscape = rgba => isLandscape(toGray(rgba));
 
 // Target frame that puts the subject where the recipe wants it. It may reach outside the
 // current view: the user pans there. Null when it is too far away or the subject is too close.
