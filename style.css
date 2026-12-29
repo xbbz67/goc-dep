@@ -84,3 +84,4 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 #ghostBtn { width: auto !important; padding: 0 14px; font-size: 13px !important; color: var(--muted); }
 #ghostBtn.on { color: var(--accent); }
 #start img { border-radius: 22px; }
+#nextIdea { position: absolute; left: 50%; bottom: 60px; transform: translateX(-50%); height: 40px; padding: 0 18px; border-radius: 20px; background: var(--accent); color: #000; font-size: 14px; font-weight: 600; white-space: nowrap; }
