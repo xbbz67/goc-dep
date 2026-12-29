@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Góc Đẹp</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<video id="video" playsinline muted autoplay></video>
+
+<main id="camera" class="screen">
+  <header class="bar">
+    <button id="gridBtn" class="icon on" aria-label="Bật tắt lưới" aria-pressed="true">▦</button>
+    <button id="levelBtn" class="icon" aria-label="Bật tắt thước cân bằng" aria-pressed="false">—</button>
+    <span class="grow"></span>
+    <button id="importBtn" class="icon" aria-label="Mở ảnh có sẵn"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M4 18l5-4 3 2 4-5 5 5"/></svg></button>
+    <button id="flipBtn" class="icon" aria-label="Đổi camera trước sau"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14-4L4 9M4 4v5h5M4 13a8 8 0 0 0 14 4l2-2M20 20v-5h-5"/></svg></button>
+    <input id="file" type="file" accept="image/*" hidden>
+  </header>
+
+  <div id="stage">
+    <canvas id="view" width="720" height="960"></canvas>
+    <canvas id="overlay" width="720" height="960"></canvas>
+    <div id="level" hidden></div>
+    <div id="start">
+      <h1>Góc Đẹp</h1>
+      <p>Camera gợi ý góc chụp</p>
+      <button id="startBtn" class="primary">Mở camera</button>
+      <button id="demoBtn" class="ghost">Thử với cảnh mẫu</button>
+    </div>
+  </div>
+
+  <p id="status" role="status">Hướng máy vào cảnh rồi bấm ✦</p>
+  <div id="zooms">
+    <button data-zoom="1" class="on">1x</button>
+    <button data-zoom="2">2x</button>
+    <button data-zoom="3">3x</button>
+    <button data-zoom="5">5x</button>
+  </div>
+  <footer class="bar controls">
+    <button id="thumb" aria-label="Xem ảnh vừa chụp" disabled></button>
+    <button id="shutter" aria-label="Chụp" disabled></button>
+    <button id="suggest" aria-label="Gợi ý góc chụp" disabled>✦</button>
+  </footer>
+</main>
+
+<section id="editor" class="screen" hidden>
+  <div id="resultWrap"><canvas id="result"></canvas></div>
+  <div id="filters" class="strip"></div>
+  <div id="frames" class="strip"></div>
+  <label id="captionRow" hidden>Dòng chữ
+    <input id="caption" maxlength="40" placeholder="Ví dụ: Shot on iPhone">
+  </label>
+  <footer class="bar">
+    <button id="discard" class="ghost">Bỏ ảnh</button>
+    <span class="grow"></span>
+    <button id="save" class="primary">✓ Lưu</button>
+  </footer>
+</section>
+<script type="module" src="app.js"></script>
+</body>
+</html>
