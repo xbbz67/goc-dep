@@ -34,7 +34,8 @@ export function filtered(photo, filter, width = photo.width) {
   return c;
 }
 
-export function compose(out, image, frame, caption, date) {
+// size: kích thước ảnh gốc để in lên khung, vì image có thể chỉ là bản xem trước.
+export function compose(out, image, frame, caption, date, size = image) {
   const w = image.width, h = image.height;
   const framed = ['Trắng', 'Giấy', 'Thông tin'].includes(frame);
   const pad = framed ? Math.round(w * (frame === 'Giấy' ? 0.07 : 0.035)) : 0;
@@ -56,7 +57,7 @@ export function compose(out, image, frame, caption, date) {
       ctx.fillText(caption, mid, top + foot * 0.38, w);
     }
     ctx.fillStyle = '#777'; ctx.font = font(400, 0.023);
-    ctx.fillText(`${day}  ${time}  ·  ${w}×${h}`, mid, top + foot * (caption ? 0.7 : 0.5), w);
+    ctx.fillText(`${day}  ${time}  ·  ${size.width}×${size.height}`, mid, top + foot * (caption ? 0.7 : 0.5), w);
   } else if (frame === 'Ngày') {
     ctx.textAlign = 'right'; ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = '#ff7a2f'; ctx.font = font(600, 0.04);
