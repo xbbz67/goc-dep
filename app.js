@@ -1,6 +1,7 @@
 import { W, H, suggest, toGray, createTracker } from './composer.js?v=2';
 import { FILTERS, FRAMES, filtered, compose } from './editor.js?v=3';
 import { TEMPLATES, drawTemplate, thumbnail } from './templates.js?v=8';
+import { createLive } from './live.js?v=9';
 
 const $ = id => document.getElementById(id);
 const video = $('video'), view = $('view'), overlay = $('overlay');
@@ -91,7 +92,7 @@ function goLive() {
   live = true;
   $('start').hidden = true;
   view.hidden = !still; video.hidden = !!still;
-  $('shutter').disabled = $('suggest').disabled = $('panelBtn').disabled = false;
+  $('shutter').disabled = $('suggest').disabled = $('panelBtn').disabled = $('colorBtn').disabled = false;
   renderZooms(); resetGuide(); setZoom(1);
 }
 
@@ -285,6 +286,7 @@ function loop(now) {
       const t = `scale(${facing === 'user' ? -digital() : digital()}, ${digital()})`;
       if (video.style.transform !== t) video.style.transform = t;
     }
+    renderLive();
     if (dirty) { dirty = false; drawOverlay(); }
   }
   requestAnimationFrame(loop);
@@ -351,13 +353,55 @@ $('templates').replaceChildren(...TEMPLATES.map((t, i) => {
   };
   return b;
 }));
-function showPanel(open) {
-  $('panel').hidden = !open; $('zooms').hidden = open;
-  $('panelBtn').classList.toggle('on', open);
-  $('panelBtn').setAttribute('aria-expanded', open);
+/* ---------- Màu trên khung ngắm ---------- */
+let liveIdx = 0, liveKey = '';
+const liveCanvas = $('live'), drawLive = createLive(liveCanvas);
+
+function renderLive() {
+  if (!liveIdx || !drawLive) { liveCanvas.hidden = true; return; }
+  let ok = false;
+  if (still) ok = drawLive(view, [0, 0, 1, 1], false, FILTERS[liveIdx]);
+  else {
+    const r = sourceRect();
+    if (!r || video.readyState < 2) return;
+    // Bỏ qua khi camera chưa có khung hình mới và không đổi gì.
+    const key = [video.currentTime, digital(), liveIdx].join();
+    if (key === liveKey && !liveCanvas.hidden) return;
+    liveKey = key;
+    const vw = video.videoWidth, vh = video.videoHeight;
+    ok = drawLive(video, [r.x / vw, r.y / vh, r.w / vw, r.h / vh], facing === 'user', FILTERS[liveIdx]);
+  }
+  liveCanvas.hidden = !ok;
 }
-$('panelBtn').onclick = () => showPanel($('panel').hidden);
-$('stage').addEventListener('click', e => { if (!e.target.closest('#panel')) showPanel(false); });
+
+function openColors() {
+  const shot = document.createElement('canvas'); shot.width = 120; shot.height = 160;
+  drawSource(shot.getContext('2d'), 120, 160);
+  $('colors').replaceChildren(...FILTERS.map((f, i) => {
+    const b = document.createElement('button');
+    b.append(filtered(shot, f), f.name);
+    b.classList.toggle('on', i === liveIdx);
+    b.onclick = () => {
+      liveIdx = i;
+      [...$('colors').children].forEach((x, j) => x.classList.toggle('on', j === i));
+      $('colorBtn').classList.toggle('on', i > 0);
+    };
+    return b;
+  }));
+  showPanel('colorPanel');
+}
+$('colorBtn').onclick = () => $('colorPanel').hidden ? openColors() : showPanel(false);
+
+// which: 'panel' (mẫu), 'colorPanel' (màu) hoặc false để đóng hết.
+function showPanel(which) {
+  $('panel').hidden = which !== 'panel'; $('colorPanel').hidden = which !== 'colorPanel';
+  $('zooms').hidden = !!which;
+  $('panelBtn').classList.toggle('on', which === 'panel');
+  $('panelBtn').setAttribute('aria-expanded', which === 'panel');
+  $('colorBtn').setAttribute('aria-expanded', which === 'colorPanel');
+}
+$('panelBtn').onclick = () => showPanel($('panel').hidden && 'panel');
+$('stage').addEventListener('click', e => { if (!e.target.closest('.sheet')) showPanel(false); });
 
 function setOpacity(v) {
   opacity = Math.max(20, Math.min(100, v)); dirty = true;
@@ -376,7 +420,7 @@ let drag = null, slide = null;
 const fingers = new Map();
 const spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y) || 1; };
 $('stage').addEventListener('pointerdown', e => {
-  if (!live || e.target.closest('#panel')) return;
+  if (!live || e.target.closest('.sheet')) return;
   fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (fingers.size === 2) {
     drag = slide = null;
@@ -408,7 +452,7 @@ function lift(e) {
 window.addEventListener('pointerup', lift);
 window.addEventListener('pointercancel', lift);
 $('stage').addEventListener('wheel', e => {
-  if (!live || e.target.closest('#panel')) return;
+  if (!live || e.target.closest('.sheet')) return;
   e.preventDefault();
   if (mode !== 'idle') resetGuide();
   setZoom(zoom * Math.exp(-e.deltaY / 400));
@@ -500,9 +544,9 @@ $('shutter').onclick = async () => {
 
 function setPhoto(c, source) {
   $('info').textContent = `${c.width}×${c.height} · ${source}`;
-  photo = c; shotAt = new Date(); filterIdx = 0; frame = 'Không';
+  photo = c; shotAt = new Date(); filterIdx = liveIdx; frame = 'Không';
   preview = filtered(c, FILTERS[0], Math.min(1080, c.width));
-  $('thumb').style.backgroundImage = `url(${filtered(preview, FILTERS[0], 120).toDataURL('image/jpeg')})`;
+  $('thumb').style.backgroundImage = `url(${filtered(preview, FILTERS[filterIdx], 120).toDataURL('image/jpeg')})`;
   $('thumb').disabled = false;
   openEditor();
 }
