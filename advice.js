@@ -75,6 +75,19 @@ const TIPS = {
     'Thử hạ máy thấp, vật trông to và lạ hơn',
     'Để ánh sáng chiếu xéo từ một bên',
   ],
+  building: [
+    'Giữ máy thẳng đứng để tường không bị đổ nghiêng',
+    'Lùi xa rồi zoom, công trình đỡ bị méo',
+    'Đứng chính diện để hai bên cân nhau',
+  ],
+  cafe: [
+    'Chọn bàn cạnh cửa sổ, tắt đèn trần nếu được',
+    'Chụp từ góc phòng để thấy hết không gian',
+  ],
+  street: [
+    'Cho con đường chạy xéo từ góc ảnh vào trong',
+    'Đợi có người đi qua rồi hãy bấm',
+  ],
   land: [
     'Đặt chân trời ở 1/3, đừng để giữa ảnh',
     'Thêm một người hoặc cái cây để thấy cảnh rộng',
@@ -84,13 +97,13 @@ const TIPS = {
 // Ánh sáng được nhắc trước, vì nó ảnh hưởng ảnh nhiều nhất.
 export function tipFor(kind, light, turn) {
   if (light.mean < 50) return 'Hơi tối: ra chỗ sáng hơn, tì tay cho vững';
-  if (light.mean > 95 && light.subject < light.mean - 40) return 'Đang ngược sáng: xoay cho nắng chiếu vào chủ thể';
+  if (light.mean > 120 && light.subject < light.mean - 70) return 'Đang ngược sáng: xoay cho nắng chiếu vào chủ thể';
   if (light.mean > 215) return 'Hơi chói: giảm mục Sáng một chút';
-  const list = TIPS[kind];
+  const list = TIPS[kind === 'temple' ? 'building' : kind === 'garden' ? 'thing' : ['sea', 'lake', 'mountain', 'field'].includes(kind) ? 'land' : kind];
   return list ? list[turn % list.length] : '';
 }
 
 export function recommendText(s) {
   return { person: 'Người trong khung đẹp đấy', animal: `${cap(s.name)} dễ thương quá`,
-    food: `Chụp ${s.name} này đi`, thing: `Thử chụp ${s.name} này xem`, land: 'Cảnh rộng đẹp đấy' }[s.kind];
+    food: `Chụp ${s.name} này đi`, thing: `Thử chụp ${s.name} này xem`, land: `${cap(s.name)} đẹp đấy` }[s.kind];
 }

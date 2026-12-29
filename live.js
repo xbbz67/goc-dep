@@ -74,8 +74,9 @@ export function createLive(canvas) {
     const step = .0035; // theo bề rộng ảnh, để ảnh lưu giống hệt khung ngắm
     gl.uniform3f(u.soft, step * crop[2], step * crop[3] * canvas.width / canvas.height, f.smooth || 0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    return gl.getError() === gl.NO_ERROR;
+    return true;
   };
+  draw.failed = () => gl.isContextLost() || gl.getError() !== gl.NO_ERROR; // slow: only for single photos
   draw.max = gl.getParameter(gl.MAX_TEXTURE_SIZE);
   draw.free = () => gl.getExtension('WEBGL_lose_context')?.loseContext();
   return draw;
@@ -87,7 +88,7 @@ export function smoothPhoto(photo, amount) {
   const draw = createLive(c);
   if (!draw) return photo;
   const out = document.createElement('canvas'); out.width = photo.width; out.height = photo.height;
-  let ok = Math.max(c.width, c.height) <= draw.max && draw(photo, [0, 0, 1, 1], false, { smooth: amount });
+  let ok = Math.max(c.width, c.height) <= draw.max && draw(photo, [0, 0, 1, 1], false, { smooth: amount }) && !draw.failed();
   if (ok) out.getContext('2d').drawImage(c, 0, 0);
   draw.free(); c.width = c.height = 0;
   return ok ? out : photo;

@@ -45,11 +45,11 @@ function findHorizon(gray) {
 const near = (d, width) => Math.exp(-(d * d) / (2 * width * width));
 
 // Công thức bố cục theo loại chủ thể: [tên, chủ thể chiếm bao nhiêu khung, tâm ngang, tâm dọc, phần thân lấy].
-// Độ lớn và vị trí lấy từ thống kê 411 ảnh được bình chọn đẹp trên Wikimedia Commons; kiểu hay gặp nhất đứng đầu.
+// Độ lớn và vị trí lấy từ thống kê 321 ảnh khác nhau được bình chọn đẹp trên Wikimedia Commons; kiểu hay gặp nhất đứng đầu.
 const RECIPES = {
   person: [
-    ['toàn thân, chính giữa', .7, .5, .52], ['nửa người', .9, .5, .56, .55],
-    ['toàn thân, lệch phải', .6, .64, .56], ['toàn thân, lệch trái', .6, .36, .56],
+    ['toàn thân, chính giữa', .62, .5, .51], ['nửa người', .9, .5, .56, .55],
+    ['toàn thân, lệch phải', .55, .64, .54], ['toàn thân, lệch trái', .55, .36, .54],
     ['nửa người, lệch 1/3', .86, .4, .58, .55], ['nhỏ giữa cảnh rộng', .38, .4, .6],
   ],
   food: [
@@ -100,8 +100,6 @@ export function mostStriking(rgba, subjects) {
   return subjects.filter(s => !s.minor && s.score > .42 && s.w * s.h > .012)
     .map(s => ({ s, v: s.weight * pop(s) })).sort((a, b) => b.v - a.v)[0]?.s || null;
 }
-export const hasLandscape = rgba => isLandscape(toGray(rgba));
-
 // Target frame that puts the subject where the recipe wants it. It may reach outside the
 // current view: the user pans there. Null when it is too far away or the subject is too close.
 function place(s, [label, fill, ax, ay, part = 1]) {
@@ -137,10 +135,11 @@ function overlap(a, b) {
 
 // Trả về tối đa 6 góc khác nhau, góc nên chụp nhất đứng đầu.
 // subjects: do vision.js tìm ra, chủ thể chính đứng đầu. picked: người dùng tự chạm chọn chủ thể đó.
-export function suggest(rgba, subjects = [], picked = false) {
+// scene: khung cảnh AI nhận ra, dùng khi không có chủ thể.
+export function suggest(rgba, subjects = [], picked = false, scene = null) {
   const gray = toGray(rgba), ideas = [], main = subjects[0];
   if (main) {
-    const group = subjects.filter(s => s.kind === main.kind && (s.kind !== 'thing' || s.name === main.name)
+    const group = subjects.filter(s => !s.minor && s.kind === main.kind && (s.kind !== 'thing' || s.name === main.name)
       && s.weight > 0.35 * main.weight);
     const both = !picked && group.length > 1 && place({ ...union(group), name: 'cả nhóm' }, ['đủ hết trong khung', .82, .5, .52]);
     const own = RECIPES[main.kind].map(r => place(main, r)).filter(Boolean);
@@ -152,30 +151,15 @@ export function suggest(rgba, subjects = [], picked = false) {
     }
     if (!picked && group[1]?.weight > 0.6 * main.weight)
       ideas.push(...RECIPES[main.kind].slice(0, 2).map(r => place(group[1], r)).filter(Boolean));
-  } else if (isLandscape(gray)) {
-    ideas.push(...scan(rgba, gray).filter(f => f.line > 0.6).map(f => ({ ...f, reason: 'phong cảnh: chân trời ở 1/3' })));
+  } else if (scene) {
+    const all = scan(rgba, gray), flat = ['sea', 'lake', 'mountain', 'field'].includes(scene.id) ? all.filter(f => f.line > 0.6) : [];
+    ideas.push(...flat.map(f => ({ ...f, reason: scene.name + ': chân trời ở 1/3' })), ...all.map(f => ({ ...f, reason: scene.name + ': ' + f.reason })));
   }
   const out = [];
   for (const i of ideas) {
-    if (out.length < (main ? 6 : 2) && out.every(o => overlap(o, i) < 0.7)) out.push({ ...i, gray });
+    if (out.length < (main ? 6 : 3) && out.every(o => overlap(o, i) < 0.7)) out.push({ ...i, gray });
   }
   return out;
-}
-
-// Chỉ coi là phong cảnh khi nửa trên giống bầu trời: sáng hơn và ít chi tiết hơn hẳn nửa dưới.
-function isLandscape(gray) {
-  const row = findHorizon(gray);
-  if (row < H * .2 || row > H * .85) return false;
-  const stat = (y0, y1) => {
-    let light = 0, edge = 0, n = 0;
-    for (let y = y0; y < y1; y++) for (let x = 1; x < W - 1; x++) {
-      const i = y * W + x;
-      light += gray[i]; edge += Math.abs(gray[i + 1] - gray[i - 1]) + Math.abs(gray[i + W] - gray[i - W]); n++;
-    }
-    return { light: light / n, edge: edge / n };
-  };
-  const sky = stat(1, row - 2), land = stat(row + 2, H - 1);
-  return sky.light > land.light + 8 && sky.edge < 9 && sky.edge < 0.75 * land.edge + 1;
 }
 
 // Chấm điểm mọi khung theo màu sắc, chi tiết, đường chân trời.

@@ -39,7 +39,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 #stage > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 #overlay { pointer-events: none; }
 /* Safari có thanh địa chỉ nên màn hình thấp: hàng nút trên nằm đè lên ảnh để khung ngắm vẫn to */
-@media (max-height: 735px) {
+@media (min-aspect-ratio: 11/20) {
   #camera { --chrome: 136px; }
   #camera header { position: absolute; top: var(--top); left: 0; background: linear-gradient(rgba(0,0,0,.55), transparent); }
   #camera .icon svg { filter: drop-shadow(0 0 2px #000); }
@@ -54,7 +54,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 #level.flat i { background: var(--accent); }
 #count { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 120px; font-weight: 300; text-shadow: 0 0 16px rgba(0,0,0,.6); pointer-events: none; }
 #start {
-  position: absolute; inset: 0; display: flex; flex-direction: column; z-index: 3;
+  position: absolute; inset: 0; display: flex; flex-direction: column; z-index: 1;
   align-items: center; justify-content: center; gap: 12px; background: #111; text-align: center;
 }
 #start p { color: var(--muted); margin-bottom: 12px; }
@@ -139,8 +139,6 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 /* ---------- Chỉnh ảnh ---------- */
 #resultWrap { position: relative; flex: 1; min-height: 0; width: 100%; display: flex; align-items: center; justify-content: center; }
 #result { max-width: 100%; max-height: 100%; -webkit-touch-callout: none; }
-#clip { position: absolute; object-fit: cover; pointer-events: none; }
-#liveTag { position: absolute; left: 8px; top: 8px; height: 36px; padding: 0 14px; border-radius: 18px; background: rgba(0,0,0,.6); color: var(--accent); font-size: 13px; font-weight: 600; touch-action: none; -webkit-touch-callout: none; }
 #info { color: var(--muted); font-size: 12px; text-align: center; }
 .strip { width: 100%; display: flex; gap: 10px; overflow-x: auto; flex: none; padding: 3px; scrollbar-width: none; }
 .strip button { flex: none; padding: 1px 6px; color: var(--muted); font-size: 12px; border-radius: 8px; }

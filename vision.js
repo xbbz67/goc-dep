@@ -1,7 +1,8 @@
-import { createDetector, detect } from './vision-core.js?v=15';
+import { createAI } from './vision-core.js?v=16';
+import { nameOf, sceneOf } from './labels.js?v=16';
 
-// AI nhận diện vật thể (EfficientDet-Lite2 của Google, đã train sẵn trên bộ ảnh COCO, 80 loại).
-// Chạy ngay trên máy: ảnh không được gửi đi đâu.
+// Hai AI của Google, đã train sẵn: EfficientDet-Lite2 tìm vị trí (80 loại), EfficientNet-Lite2 đọc tên và
+// khung cảnh (1.000 loại). Chạy ngay trên máy: ảnh không được gửi đi đâu.
 
 const NAMES = {
   person: 'người:người',
@@ -28,7 +29,7 @@ let loading = null;
 export let background = false;
 function startWorker() {
   return new Promise((yes, no) => {
-    const w = new Worker(new URL('./vision-worker.js?v=15', import.meta.url), { type: 'module' });
+    const w = new Worker(new URL('./vision-worker.js?v=16', import.meta.url), { type: 'module' });
     const waiting = new Map(); let n = 0;
     const timer = setTimeout(() => { w.terminate(); no(new Error('worker timeout')); }, 45000);
     w.onerror = e => { clearTimeout(timer); w.terminate(); no(new Error(e.message || 'worker error')); };
@@ -36,14 +37,14 @@ function startWorker() {
       if ('ready' in data) {
         clearTimeout(timer);
         if (!data.ready) { w.terminate(); no(new Error(data.error)); return; }
-        yes(async canvas => {
+        yes(async (canvas, quick) => {
           const image = await createImageBitmap(canvas), id = ++n;
-          return new Promise((ok, bad) => { waiting.set(id, [ok, bad]); w.postMessage({ id, image }, [image]); });
+          return new Promise((ok, bad) => { waiting.set(id, [ok, bad]); w.postMessage({ id, image, quick }, [image]); });
         });
         return;
       }
       const p = waiting.get(data.id); waiting.delete(data.id);
-      if (p) data.error ? p[1](new Error(data.error)) : p[0](data.found);
+      if (p) data.error ? p[1](new Error(data.error)) : p[0](data.seen);
     };
   });
 }
@@ -56,8 +57,8 @@ export function loadVision() {
       return run;
     } catch (e) {
       console.warn('AI chạy nền không được, chuyển sang luồng chính:', e);
-      const detector = await createDetector(false);
-      return async canvas => detect(detector, canvas);
+      const see = await createAI(false);
+      return async (canvas, quick) => see(canvas, quick);
     }
   })().catch(e => { loading = null; throw e; }); // lỗi mạng thì lần sau thử lại
   return loading;
@@ -65,26 +66,48 @@ export function loadVision() {
 function same(a, b) { // hai khung gần trùng nhau: AI gọi một vật bằng hai tên
   const w = Math.min(a.x + a.w / 2, b.x + b.w / 2) - Math.max(a.x - a.w / 2, b.x - b.w / 2);
   const h = Math.min(a.y + a.h / 2, b.y + b.h / 2) - Math.max(a.y - a.h / 2, b.y - b.h / 2);
-  return w > 0 && h > 0 && w * h / (a.w * a.h + b.w * b.h - w * h) > 0.6;
+  if (w <= 0 || h <= 0) return false;
+  if (a.kind === b.kind && a.kind !== 'person' && w * h / Math.min(a.w * a.h, b.w * b.h) > 0.8) return true; // one box inside the other
+  return w * h / (a.w * a.h + b.w * b.h - w * h) > 0.6;
 }
 
-// Danh sách chủ thể, quan trọng nhất đứng đầu; toạ độ tâm và kích thước theo tỉ lệ 0..1.
-export async function findSubjects(canvas) {
-  const run = await loadVision(), out = [];
-  for (const d of await run(canvas)) {
-    const known = KINDS[d.label];
-    if (!known) continue;
-    const s = {
-      kind: known[0], name: known[1], minor: MINOR.has(d.label), score: d.score,
-      x: (d.x + d.w / 2) / canvas.width, y: (d.y + d.h / 2) / canvas.height,
-      w: d.w / canvas.width, h: d.h / canvas.height,
-    };
-    const area = s.w * s.h;
-    if (area < 0.004) continue;
+// AI thứ hai kiểm tra lại tên. Trả về [loại, tên], hoặc null nếu hai AI không thống nhất: thà im lặng còn hơn gọi bừa.
+function agree(d, kind, name) {
+  if (!d.guesses) return d.score > .5 ? [kind, name] : null;
+  const top = nameOf(d.guesses)[0], sure = top?.score || 0;
+  if (sure > .45 && !(d.score > .75 && sure < .6)) return [top.kind, top.name];
+  // Ly, chai trong suốt hay bị AI đầu gọi là bình hoa.
+  if (d.label === 'vase' && top?.kind === 'food' && sure > .12) return [top.kind, top.name];
+  if (d.score > .62) return [kind, name];
+  if (d.score > .42 && top?.kind === kind && sure > .08) return [kind, name];
+  return null;
+}
+
+// Trả về { subjects, scene }. subjects: quan trọng nhất đứng đầu; toạ độ tâm và kích thước theo tỉ lệ 0..1.
+// scene: { id, name, score } hoặc null.
+export async function findSubjects(canvas, quick = false) {
+  const { found, whole } = await (await loadVision())(canvas, quick), out = [];
+  for (const d of found) {
+    const known = KINDS[d.label], area = d.w * d.h;
+    if (!known || area < 0.004) continue;
+    const who = quick || d.label === 'person' ? (d.score > .42 || quick) && known : agree(d, ...known);
+    if (!who) continue;
+    const s = { kind: who[0], name: who[1], minor: MINOR.has(d.label) && who[1] === known[1], score: d.score, x: d.x, y: d.y, w: d.w, h: d.h };
     const boost = s.minor ? 0.35 : { person: 2, animal: 1.8, food: 1.3, thing: 1 }[s.kind];
     s.weight = Math.sqrt(area) * d.score * boost * (1 - 0.5 * Math.hypot(s.x - .5, s.y - .5));
     out.push(s);
   }
   out.sort((a, b) => b.weight - a.weight);
-  return out.filter((s, i) => !out.slice(0, i).some(o => same(o, s))).slice(0, 7);
+  const subjects = out.filter((s, i) => !out.slice(0, i).some(o => same(o, s))).slice(0, 7);
+  if (!whole) return { subjects, scene: null };
+
+  let scene = sceneOf(whole);
+  const main = subjects.find(s => !s.minor), top = nameOf(whole)[0];
+  if (!scene || scene.total < .3 || (main && main.w * main.h > (main.kind === 'person' ? .1 : .16))) scene = null;
+  // Vật nằm ngoài 80 loại của AI đầu (nước hoa, máy ảnh, hoa…): biết tên nhưng không biết chỗ, coi như ở giữa khung.
+  // Có khung cảnh thì những thứ bé tí trong đó chỉ là chi tiết phụ.
+  if (scene) for (const s of subjects) if (s.w * s.h < (s.kind === 'person' ? .012 : .035)) s.minor = true;
+  if (!main && !scene && top?.score > .55 && top.name !== 'màn hình')
+    subjects.unshift({ kind: top.kind, name: top.name, minor: false, score: top.score, x: .5, y: .5, w: .55, h: .55, weight: 1, guess: true });
+  return { subjects, scene };
 }

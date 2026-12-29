@@ -9,7 +9,7 @@
 <link rel="icon" type="image/png" href="icon-512.png">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=15">
+<link rel="stylesheet" href="style.css?v=16">
 </head>
 <body>
 <div id="update" role="status" hidden>
@@ -20,7 +20,6 @@
 
 <main id="camera" class="screen">
   <header class="bar">
-    <button id="liveBtn" class="icon" aria-label="Bật tắt ảnh Live" aria-pressed="false" disabled><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="2.6" fill="currentColor"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="10" stroke-dasharray="1.2 2.3"/></svg></button>
     <button id="gridBtn" class="icon" aria-label="Bật tắt lưới" aria-pressed="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="6" cy="6" r="1.8"/><circle cx="12" cy="6" r="1.8"/><circle cx="18" cy="6" r="1.8"/><circle cx="6" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="18" cy="12" r="1.8"/><circle cx="6" cy="18" r="1.8"/><circle cx="12" cy="18" r="1.8"/><circle cx="18" cy="18" r="1.8"/></svg></button>
     <button id="suggest" aria-label="Gợi ý góc chụp" disabled>✦ Gợi ý góc</button>
     <button id="flashBtn" class="icon" aria-label="Bật tắt đèn" aria-pressed="false" disabled><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M13 3L6 13.5h5L10 21l8-11h-5.5z"/><path class="slash" d="M4 4l16 16"/></svg></button>
@@ -38,7 +37,7 @@
       <button id="reco" hidden></button>
       <div id="zooms"></div>
       <canvas id="dial" aria-hidden="true"></canvas>
-      <p id="status" role="status">Hướng máy vào cảnh rồi bấm ✦</p>
+      <p id="status" role="status"></p>
       <button id="nextIdea" hidden></button>
     </div>
 
@@ -99,7 +98,7 @@
 <div id="flash" hidden></div>
 
 <section id="editor" class="screen" hidden>
-  <div id="resultWrap"><canvas id="result"></canvas><video id="clip" playsinline muted loop hidden></video><button id="liveTag" hidden>◎ LIVE · giữ để xem</button></div>
+  <div id="resultWrap"><canvas id="result"></canvas></div>
   <p id="info"></p>
   <div id="filters" class="strip"></div>
   <div id="frames" class="strip"></div>
@@ -109,7 +108,6 @@
   <footer class="bar">
     <button id="discard" class="ghost">Bỏ ảnh</button>
     <span class="grow"></span>
-    <button id="saveLive" class="ghost" hidden>Lưu Live</button>
     <button id="save" class="primary">✓ Lưu</button>
   </footer>
 </section>
@@ -122,6 +120,6 @@
     <button id="movieSave" class="primary">✓ Lưu</button>
   </footer>
 </section>
-<script type="module" src="app.js?v=15"></script>
+<script type="module" src="app.js?v=16"></script>
 </body>
 </html>
