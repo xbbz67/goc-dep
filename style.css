@@ -72,15 +72,15 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 #opacity { display: flex; align-items: center; justify-content: center; font-size: 13px; }
 #opacity button { width: 44px; height: 44px; font-size: 20px; }
 #opVal { min-width: 36px; text-align: center; }
-#templates canvas { width: 54px; height: 72px; margin: 0 auto 3px; }
+#templates canvas, #colors canvas { width: 54px; height: 72px; margin: 0 auto 3px; }
 
 /* Khung ngắm chiếm gần hết màn hình; thông báo, zoom và bảng mẫu nằm đè lên ảnh */
 #camera { padding: max(4px, env(safe-area-inset-top)) 0 max(10px, env(safe-area-inset-bottom)); gap: 8px; }
 #camera .bar { padding: 0 10px; flex: none; }
-#panel { position: absolute; left: 0; right: 0; bottom: 0; padding: 6px 8px; background: rgba(0,0,0,.6); }
-#panel .strip { touch-action: pan-x; }
-#panel .strip button { color: #fff; }
-#panel .strip .on { color: var(--accent); }
+.sheet { position: absolute; left: 0; right: 0; bottom: 0; padding: 6px 8px; background: rgba(0,0,0,.6); }
+.sheet .strip { touch-action: pan-x; }
+.sheet .strip button { color: #fff; }
+.sheet .strip .on { color: var(--accent); }
 #ghostBtn { width: auto !important; padding: 0 14px; font-size: 13px !important; color: var(--muted); }
 #ghostBtn.on { color: var(--accent); }
 #start img { border-radius: 22px; }
