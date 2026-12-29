@@ -1,5 +1,5 @@
-import { W, H, suggest, toGray, createTracker } from './composer.js';
-import { FILTERS, FRAMES, filtered, compose } from './editor.js';
+import { W, H, suggest, toGray, createTracker } from './composer.js?v=2';
+import { FILTERS, FRAMES, filtered, compose } from './editor.js?v=2';
 
 const $ = id => document.getElementById(id);
 const video = $('video'), view = $('view'), overlay = $('overlay');
@@ -30,7 +30,7 @@ async function startCamera() {
     stream?.getTracks().forEach(t => t.stop());
     stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
-      video: { facingMode: facing, width: { ideal: 1920 }, height: { ideal: 1440 } },
+      video: { facingMode: facing, width: { ideal: 4032 }, height: { ideal: 3024 } },
     });
     video.srcObject = stream;
     await video.play();
@@ -286,12 +286,51 @@ $('levelBtn').onclick = async () => {
 /* ---------- Chụp và chỉnh ảnh ---------- */
 let photo = null, shotAt = null, filterIdx = 0, frame = 'Không', graded = null;
 
-$('shutter').onclick = () => {
+const MAX_WIDTH = 2400; // stay under the iPhone canvas memory limit
+
+function crop(src, r) {
+  const c = document.createElement('canvas');
+  c.width = Math.min(MAX_WIDTH, Math.round(r.w)); c.height = Math.round(c.width * 4 / 3);
+  const ctx = c.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  if (!still && facing === 'user') { ctx.translate(c.width, 0); ctx.scale(-1, 1); }
+  ctx.drawImage(src, r.x, r.y, r.w, r.h, 0, 0, c.width, c.height);
+  return c;
+}
+
+// Full-resolution still from the sensor; null when unsupported or no better than video.
+async function takeStill(r) {
+  const track = stream?.getVideoTracks()[0];
+  if (still || !track || !window.ImageCapture) return null;
+  const vw = video.videoWidth, vh = video.videoHeight;
+  try {
+    const blob = await Promise.race([
+      new ImageCapture(track).takePhoto(),
+      new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 3000)),
+    ]);
+    const img = await createImageBitmap(blob);
+    const k = Math.min(img.width / vw, img.height / vh);
+    // A rotated photo cannot be mapped onto the preview.
+    const sameWay = (img.width > img.height) === (vw > vh);
+    const c = sameWay && k > 1.05 ? crop(img, {
+      x: img.width / 2 + (r.x - vw / 2) * k, y: img.height / 2 + (r.y - vh / 2) * k,
+      w: r.w * k, h: r.h * k,
+    }) : null;
+    img.close();
+    return c;
+  } catch { return null; }
+}
+
+$('shutter').onclick = async () => {
   const r = sourceRect();
   if (!r) return;
-  const c = document.createElement('canvas');
-  c.width = Math.max(1080, Math.round(r.w)); c.height = Math.round(c.width * 4 / 3);
-  drawSource(c.getContext('2d'), c.width, c.height);
+  const fallback = crop(r.src, r); // grabbed first, so the moment is never lost
+  $('shutter').disabled = $('suggest').disabled = true;
+  setStatus('\u0110ang ch\u1ee5p, gi\u1eef y\u00ean m\u00e1y\u2026', true);
+  const sharp = await takeStill(r);
+  $('shutter').disabled = $('suggest').disabled = false;
+  const c = sharp || fallback;
+  $('info').textContent = `${c.width}\u00d7${c.height} \u00b7 ` + (still ? '\u1ea3nh c\u00f3 s\u1eb5n' : sharp ? '\u1ea3nh t\u0129nh' : 'khung video');
   photo = c; shotAt = new Date(); filterIdx = 0; frame = 'Không';
   $('thumb').style.backgroundImage = `url(${filtered(c, FILTERS[0], 120).toDataURL('image/jpeg')})`;
   $('thumb').disabled = false;
@@ -328,6 +367,7 @@ $('caption').oninput = () => { localStorage.setItem('caption', $('caption').valu
 
 function closeEditor() {
   $('editor').hidden = true; $('camera').hidden = false;
+  if (!still) video.play().catch(() => {});
   if (live) { resetGuide(); setZoom(1); }
 }
 $('discard').onclick = () => {
@@ -346,6 +386,6 @@ $('save').onclick = () => $('result').toBlob(async blob => {
   a.href = URL.createObjectURL(blob); a.download = file.name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   closeEditor();
-}, 'image/jpeg', 0.93);
+}, 'image/jpeg', 0.95);
 
 requestAnimationFrame(loop);
