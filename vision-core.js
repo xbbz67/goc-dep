@@ -12,14 +12,24 @@ export async function createAI(inWorker) {
     baseOptions: { modelAssetPath: at('efficientdet_lite2.tflite'), delegate: 'CPU' }, scoreThreshold: 0.35, maxResults: 20 });
   // Thiếu mô hình đọc tên thì vẫn chạy được, chỉ kém chính xác hơn.
   const classifier = await ImageClassifier.createFromOptions(files(2), { ...base(),
-    baseOptions: { modelAssetPath: at('efficientnet_lite2.tflite'), delegate: 'CPU' }, scoreThreshold: 0.01, maxResults: 12 })
+    baseOptions: { modelAssetPath: at('efficientnet_lite2.tflite'), delegate: 'CPU' }, scoreThreshold: 0, maxResults: -1 })
     .catch(e => { console.warn('Không nạp được mô hình đọc tên:', e); return null; });
-
-  const guess = (image, box) => {
-    if (!classifier) return null;
-    const r = classifier.classify(image, box ? { regionOfInterest: box } : undefined);
-    return (r.classifications[0]?.categories || []).map(c => [c.index, c.score]);
+  // Bộ nhận khung cảnh tự train thêm (hơn 1.700 ảnh, nhiều quán và phố châu Á): đọc 1.000 điểm của mô hình trên rồi đoán cảnh.
+  const weights = await fetch(at('scene.bin?v=18')).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
+    .then(b => new Float32Array(b)).catch(e => { console.warn('Không nạp được bộ nhận khung cảnh:', e); return null; });
+  const PLACES = ['none', 'cafe', 'street', 'sea', 'mountain', 'lake', 'temple', 'building', 'field', 'garden'], N = PLACES.length;
+  const placeOf = scores => {
+    if (!weights) return null;
+    const v = Array.from(weights.subarray(0, N)), D = (weights.length - N) / N;
+    for (const [i, p] of scores) { const x = Math.sqrt(Math.max(0, p)); for (let k = 0; k < N; k++) v[k] += x * weights[N + k * D + i]; }
+    const top = Math.max(...v), e = v.map(a => Math.exp(a - top)), sum = e.reduce((a, b) => a + b);
+    return PLACES.map((id, k) => [id, e[k] / sum]);
   };
+
+  const scan = (image, box) => (classifier.classify(image, box ? { regionOfInterest: box } : undefined).classifications[0]?.categories || [])
+    .map(c => [c.index, c.score]);
+  const best = scores => scores.filter(s => s[1] >= .01).sort((a, b) => b[1] - a[1]).slice(0, 12);
+  const guess = (image, box) => classifier && best(scan(image, box));
   // quick: chỉ cần vị trí (lúc căn vào mẫu), bỏ bước đọc tên cho nhanh.
   return (image, quick) => {
     const W = image.width, H = image.height;
@@ -27,11 +37,12 @@ export async function createAI(inWorker) {
       label: c.categoryName, score: c.score,
       x: (b.originX + b.width / 2) / W, y: (b.originY + b.height / 2) / H, w: b.width / W, h: b.height / H,
     }));
-    if (quick) return { found, whole: null };
+    if (quick) return { found, whole: null, place: null };
     const size = d => d.score * Math.sqrt(d.w * d.h), pad = .56; // nới mỗi bên 6%
     for (const d of found.filter(d => d.label !== 'person' && d.w * d.h > .008).sort((a, b) => size(b) - size(a)).slice(0, 4))
       d.guesses = guess(image, { left: Math.max(0, d.x - pad * d.w), top: Math.max(0, d.y - pad * d.h),
         right: Math.min(1, d.x + pad * d.w), bottom: Math.min(1, d.y + pad * d.h) });
-    return { found, whole: guess(image) };
+    const all = classifier && scan(image);
+    return { found, whole: all && best(all), place: all && placeOf(all) };
   };
 }

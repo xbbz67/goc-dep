@@ -1,8 +1,8 @@
-import { createAI } from './vision-core.js?v=17';
-import { nameOf, sceneOf } from './labels.js?v=17';
+import { createAI } from './vision-core.js?v=18';
+import { nameOf, sceneOf, sceneFrom } from './labels.js?v=18';
 
-// Hai AI của Google, đã train sẵn: EfficientDet-Lite2 tìm vị trí (80 loại), EfficientNet-Lite2 đọc tên và
-// khung cảnh (1.000 loại). Chạy ngay trên máy: ảnh không được gửi đi đâu.
+// Hai AI của Google, đã train sẵn: EfficientDet-Lite2 tìm vị trí (80 loại), EfficientNet-Lite2 đọc tên (1.000 loại).
+// Khung cảnh do một bộ nhỏ tự train thêm (ai/scene.bin). Chạy ngay trên máy: ảnh không được gửi đi đâu.
 
 const NAMES = {
   person: 'người:người',
@@ -29,7 +29,7 @@ let loading = null;
 export let background = false;
 function startWorker() {
   return new Promise((yes, no) => {
-    const w = new Worker(new URL('./vision-worker.js?v=17', import.meta.url), { type: 'module' });
+    const w = new Worker(new URL('./vision-worker.js?v=18', import.meta.url), { type: 'module' });
     const waiting = new Map(); let n = 0;
     const timer = setTimeout(() => { w.terminate(); no(new Error('worker timeout')); }, 45000);
     w.onerror = e => { clearTimeout(timer); w.terminate(); no(new Error(e.message || 'worker error')); };
@@ -86,7 +86,7 @@ function agree(d, kind, name) {
 // Trả về { subjects, scene }. subjects: quan trọng nhất đứng đầu; toạ độ tâm và kích thước theo tỉ lệ 0..1.
 // scene: { id, name, score } hoặc null.
 export async function findSubjects(canvas, quick = false) {
-  const { found, whole } = await (await loadVision())(canvas, quick), out = [];
+  const { found, whole, place } = await (await loadVision())(canvas, quick), out = [];
   for (const d of found) {
     const known = KINDS[d.label], area = d.w * d.h;
     if (!known || area < 0.004) continue;
@@ -101,7 +101,7 @@ export async function findSubjects(canvas, quick = false) {
   const subjects = out.filter((s, i) => !out.slice(0, i).some(o => same(o, s))).slice(0, 7);
   if (!whole) return { subjects, scene: null };
 
-  let scene = sceneOf(whole);
+  let scene = place ? sceneFrom(place) : sceneOf(whole);
   const main = subjects.find(s => !s.minor), top = nameOf(whole)[0];
   if (!scene || scene.total < .3 || (main && main.w * main.h > (main.kind === 'person' ? .1 : .16))) scene = null;
   // Vật nằm ngoài 80 loại của AI đầu (nước hoa, máy ảnh, hoa…): biết tên nhưng không biết chỗ, coi như ở giữa khung.

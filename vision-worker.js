@@ -1,4 +1,4 @@
-import { createAI } from './vision-core.js?v=17';
+import { createAI } from './vision-core.js?v=18';
 const ready = createAI(true);
 ready.then(() => postMessage({ ready: true }), e => postMessage({ ready: false, error: String(e) }));
 onmessage = async ({ data: { id, image, quick } }) => {

@@ -63,6 +63,14 @@ export function nameOf(guesses) {
   }
   return [...sum.values()].sort((a, b) => b.score - a.score);
 }
+// Từ bộ nhận khung cảnh tự train. scores: [[tên cảnh, xác suất]…]. Quán dễ nhầm với phòng khách, bếp nên phải chắc hơn mới gọi.
+export function sceneFrom(scores) {
+  const [id, score] = scores.reduce((a, b) => b[1] > a[1] ? b : a);
+  if (id === 'none' || score < (id === 'cafe' ? .5 : .4)) return null;
+  const p = Object.fromEntries(scores), mixed = (id === 'sea' || id === 'lake') && Math.min(p.sea, p.lake) > .25 * score;
+  return { id, name: mixed ? 'cảnh sông nước' : SCENES.find(s => s.id === id).name, score, total: 1 };
+}
+// Dự phòng khi không tải được bộ trên: gộp theo danh sách loại soạn tay.
 export function sceneOf(guesses) {
   const sum = new Map(); let total = 0;
   for (const [i, p] of guesses) {

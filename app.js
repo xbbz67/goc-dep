@@ -1,13 +1,13 @@
-import { W, H, suggest, toGray, createTracker, framedWell, lightOf, mostStriking } from './composer.js?v=17';
-import { FILTERS, FRAMES, filtered, compose, brighten } from './editor.js?v=17';
+import { W, H, suggest, toGray, createTracker, framedWell, lightOf, mostStriking } from './composer.js?v=18';
+import { FILTERS, FRAMES, filtered, compose, brighten } from './editor.js?v=18';
 import { TEMPLATES, drawTemplate, thumbnail } from './templates.js?v=8';
-import { createLive, smoothPhoto } from './live.js?v=17'; // live = màu xem trực tiếp trên khung ngắm
-import { loadVision, findSubjects, background } from './vision.js?v=17';
-import { OK_TEXT, alignPerson, alignCircles, tipFor, recommendText } from './advice.js?v=17';
-import { autoTone } from './tone.js?v=17';
-import { canRecord, record, paint, fileName } from './record.js?v=17';
+import { createLive, smoothPhoto } from './live.js?v=18'; // live = màu xem trực tiếp trên khung ngắm
+import { loadVision, findSubjects, background } from './vision.js?v=18';
+import { OK_TEXT, alignPerson, alignCircles, tipFor, recommendText } from './advice.js?v=18';
+import { autoTone } from './tone.js?v=18';
+import { canRecord, record, paint, fileName } from './record.js?v=18';
 
-const VERSION = 17;          // tăng cùng version.json mỗi lần phát hành
+const VERSION = 18;          // tăng cùng version.json mỗi lần phát hành
 
 const $ = id => document.getElementById(id);
 const wait = ms => new Promise(ok => setTimeout(ok, ms));

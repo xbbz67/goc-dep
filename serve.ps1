@@ -1,6 +1,6 @@
 # Local static server. Only reachable from this computer.
 param([int]$Port = 8080, [string]$Root = $PSScriptRoot, [switch]$NoOpen)
-$types = @{ '.html'='text/html; charset=utf-8'; '.js'='text/javascript; charset=utf-8'; '.css'='text/css; charset=utf-8'; '.png'='image/png'; '.mjs'='text/javascript; charset=utf-8'; '.json'='application/json'; '.wasm'='application/wasm'; '.tflite'='application/octet-stream'; '.webmanifest'='application/manifest+json' }
+$types = @{ '.html'='text/html; charset=utf-8'; '.js'='text/javascript; charset=utf-8'; '.css'='text/css; charset=utf-8'; '.png'='image/png'; '.mjs'='text/javascript; charset=utf-8'; '.json'='application/json'; '.wasm'='application/wasm'; '.bin'='application/octet-stream'; '.tflite'='application/octet-stream'; '.webmanifest'='application/manifest+json' }
 $base = [IO.Path]::GetFullPath($Root).TrimEnd('\') + '\'
 $server = New-Object Net.HttpListener
 $server.Prefixes.Add("http://localhost:$Port/")
