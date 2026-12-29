@@ -45,8 +45,9 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 #status.active { color: var(--accent); }
 #info { color: var(--muted); font-size: 12px; }
 #zooms { position: absolute; left: 0; right: 0; bottom: 8px; display: flex; justify-content: center; gap: 6px; }
-#zooms button { width: 44px; height: 44px; border-radius: 50%; background: rgba(28,28,30,.75); color: #fff; font-size: 13px; }
-#zooms .on { color: var(--accent); background: #3a3000; }
+#zooms button { min-width: 32px; height: 32px; padding: 0 7px; border-radius: 16px; color: #fff; font-size: 12px; font-weight: 600; position: relative; }
+#zooms button::after { content: ''; position: absolute; inset: -8px -3px; }
+#zooms .on { color: var(--accent); background: rgba(0,0,0,.55); }
 
 .controls { justify-content: space-around; }
 #thumb { width: 48px; height: 48px; border-radius: 8px; background: var(--panel) center / cover; border: 1px solid #555; }
@@ -86,3 +87,13 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 #start img { border-radius: 22px; }
 #nextIdea { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); height: 40px; padding: 0 18px; border-radius: 20px; background: var(--accent); color: #000; font-size: 14px; font-weight: 600; white-space: nowrap; }
 #status { white-space: pre-line; }
+/* Hàng zoom: cả bề ngang đều kéo được; khi kéo thì thước thay chỗ các nút */
+#zooms { height: 48px; align-items: center; transition: opacity .15s; }
+#stage > #dial { top: auto; bottom: 0; height: 64px; opacity: 0; pointer-events: none; transition: opacity .15s; background: linear-gradient(transparent, rgba(0,0,0,.55)); }
+.dialing > #dial { opacity: 1 !important; }
+.dialing > #zooms { opacity: 0; }
+#zooms button:not(.on) { text-shadow: 0 0 4px #000, 0 0 2px #000; }
+#permHelp { max-width: 320px; margin-top: 14px; color: var(--muted); font-size: 13px; }
+#permHelp summary { padding: 8px; cursor: pointer; }
+#permHelp ol { text-align: left; padding-left: 22px; }
+#permHelp b { color: #fff; }
