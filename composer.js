@@ -48,7 +48,7 @@ export function suggest(rgba) {
   const gray = toGray(rgba), sal = saliency(rgba, gray), horizon = findHorizon(gray);
   const total = sal.reduce((a, v) => a + v, 0) || 1;
   let best = null;
-  for (const scale of [0.5, 0.6, 0.7, 0.8]) {
+  for (const scale of [0.6, 0.7, 0.8]) {
     const w = Math.round(W * scale), h = Math.round(H * scale);
     for (let y = 0; y <= H - h; y += 3) for (let x = 0; x <= W - w; x += 3) {
       let sum = 0, cx = 0, cy = 0;
