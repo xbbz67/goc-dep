@@ -44,6 +44,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 
 #status { min-height: 21px; color: var(--muted); text-align: center; }
 #status.active { color: var(--accent); }
+#info { color: var(--muted); font-size: 12px; }
 #zooms { display: flex; gap: 8px; }
 #zooms button { width: 44px; height: 44px; border-radius: 50%; background: var(--panel); color: var(--muted); font-size: 13px; }
 #zooms .on { color: var(--accent); background: #3a3000; }
