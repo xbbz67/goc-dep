@@ -38,6 +38,29 @@ async function load(name, box, step) {
   }
 }
 
+// Gần cuối mô hình đọc tên có lớp 1.280 đặc trưng, chi tiết hơn hẳn 1.000 điểm tên mà nó trả ra. Đổi ba con số trong tệp
+// (nối đầu ra vào lớp đó, đúng kích thước và thang đo) để lấy đặc trưng, rồi tự tính nốt lớp cuối ra tên: một lần chạy được cả hai.
+const WIRES = [[6157612, 213, 211], [6163512, 1000, 1280], [6163488, 998244352, 1019265217]]; // [vị trí, đang là, đổi thành]
+const DEEP = 1280, KINDS = 1000;
+function openUp(bytes) {
+  const v = new DataView(bytes.buffer);
+  if (WIRES.some(([at, was]) => v.getInt32(at, true) !== was)) throw new Error('tệp mô hình đọc tên khác bản đã biết');
+  const w = new Int8Array(bytes.buffer.slice(4822268, 4822268 + KINDS * DEEP)), b = new Int32Array(bytes.buffer.slice(6153156, 6153156 + KINDS * 4));
+  const kw = v.getFloat32(6999608, true), kb = v.getFloat32(7154480, true);
+  for (const [at, , now] of WIRES) v.setInt32(at, now, true);
+  // Đặc trưng -> [[số loại, điểm]…], bỏ những loại dưới 1%. Giới hạn -4.35..14.13 là khoảng số mà mô hình gốc giữ được.
+  return f => {
+    const x = Float32Array.from(f), z = new Float32Array(KINDS); let top = -99, sum = 0;
+    for (let k = 0, o = 0; k < KINDS; k++) {
+      let s = 0; for (let j = 0; j < DEEP; j++) s += w[o++] * x[j];
+      z[k] = Math.min(14.13, Math.max(-4.35, s * kw + b[k] * kb)); if (z[k] > top) top = z[k];
+    }
+    for (let k = 0; k < KINDS; k++) sum += z[k] = Math.exp(z[k] - top);
+    const out = []; for (let k = 0; k < KINDS; k++) if (z[k] >= .01 * sum) out.push([k, z[k] / sum]);
+    return out;
+  };
+}
+
 // report(0..1): đã tải được bao nhiêu phần.
 export async function createAI(inWorker, report = () => {}) {
   const wasm = inWorker ? 'vision_wasm_module_internal' : 'vision_wasm_internal';
@@ -47,7 +70,7 @@ export async function createAI(inWorker, report = () => {}) {
   report(0); // báo là luồng này sống
   const box = await openBox(), [code, detect, classify] = names.map(n => load(n, box, step));
   classify.catch(() => {}); detect.catch(() => {}); // lỗi được xử lý ở chỗ dùng
-  const [{ ObjectDetector, ImageClassifier }, module] = await Promise.all([import('./ai/vision_bundle.mjs'), code.then(b => WebAssembly.compile(b))]);
+  const [{ ObjectDetector, ImageEmbedder }, module] = await Promise.all([import('./ai/vision_bundle.mjs'), code.then(b => WebAssembly.compile(b))]);
   // The loader hands over its factory once per import, so each model needs its own import URL in a worker.
   const files = n => ({ wasmLoaderPath: at(wasm + '.js?' + n), wasmBinaryPath: at(wasm + '.wasm') });
   // Own canvas: MediaPipe otherwise reaches for document in some iPhone browsers, which a worker lacks.
@@ -62,24 +85,23 @@ export async function createAI(inWorker, report = () => {}) {
   };
   const detector = await start(ObjectDetector, 1, detect, { scoreThreshold: 0.35, maxResults: 20 });
   // Thiếu mô hình đọc tên thì vẫn chạy được, chỉ kém chính xác hơn.
-  const classifier = await start(ImageClassifier, 2, classify, { scoreThreshold: 0, maxResults: -1 })
+  let namesOf;
+  const reader = await start(ImageEmbedder, 2, classify.then(b => { namesOf = openUp(b); return b; }), {})
     .catch(e => { console.warn('Không nạp được mô hình đọc tên:', e); return null; });
-  // Bộ nhận khung cảnh tự train thêm (hơn 2.500 ảnh, nhiều quán và phố châu Á): đọc 1.000 điểm của mô hình trên rồi đoán cảnh.
-  const weights = await fetch(at('scene.bin?v=20')).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
+  // Bộ nhận khung cảnh tự train thêm (hơn 3.000 ảnh, nhiều quán và phố châu Á): đọc 1.280 đặc trưng của mô hình trên rồi đoán cảnh.
+  const weights = await fetch(at('places.bin?v=21')).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
     .then(b => new Float32Array(b)).catch(e => { console.warn('Không nạp được bộ nhận khung cảnh:', e); return null; });
   const PLACES = ['none', 'cafe', 'street', 'sea', 'mountain', 'lake', 'temple', 'building', 'field', 'garden', 'home'], N = PLACES.length;
-  const placeOf = scores => {
-    if (!weights) return null;
-    const v = Array.from(weights.subarray(0, N)), D = (weights.length - N) / N;
-    for (const [i, p] of scores) { const x = Math.sqrt(Math.max(0, p)); for (let k = 0; k < N; k++) v[k] += x * weights[N + k * D + i]; }
+  const placeOf = f => {
+    if (weights?.length !== N + N * DEEP) return null;
+    const v = Array.from(weights.subarray(0, N), (s, k) => { for (let j = 0, o = N + k * DEEP; j < DEEP; j++) s += f[j] * weights[o + j]; return s; });
     const top = Math.max(...v), e = v.map(a => Math.exp(a - top)), sum = e.reduce((a, b) => a + b);
     return PLACES.map((id, k) => [id, e[k] / sum]);
   };
 
-  const scan = (image, box) => (classifier.classify(image, box ? { regionOfInterest: box } : undefined).classifications[0]?.categories || [])
-    .map(c => [c.index, c.score]);
-  const best = scores => scores.filter(s => s[1] >= .01).sort((a, b) => b[1] - a[1]).slice(0, 12);
-  const guess = (image, box) => classifier && best(scan(image, box));
+  const read = (image, box) => reader.embed(image, box ? { regionOfInterest: box } : undefined).embeddings[0].floatEmbedding;
+  const best = f => namesOf(f).sort((a, b) => b[1] - a[1]).slice(0, 12);
+  const guess = (image, box) => reader && best(read(image, box));
   // quick: chỉ cần vị trí (lúc căn vào mẫu), bỏ bước đọc tên cho nhanh.
   return (image, quick) => {
     const W = image.width, H = image.height;
@@ -92,7 +114,7 @@ export async function createAI(inWorker, report = () => {}) {
     for (const d of found.filter(d => d.label !== 'person' && d.w * d.h > .008).sort((a, b) => size(b) - size(a)).slice(0, 4))
       d.guesses = guess(image, { left: Math.max(0, d.x - pad * d.w), top: Math.max(0, d.y - pad * d.h),
         right: Math.min(1, d.x + pad * d.w), bottom: Math.min(1, d.y + pad * d.h) });
-    const all = classifier && scan(image);
+    const all = reader && read(image);
     return { found, whole: all && best(all), place: all && placeOf(all) };
   };
 }

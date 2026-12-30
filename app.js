@@ -1,14 +1,14 @@
-import { W, H, suggest, toGray, createTracker, framedWell, lightOf, mostStriking } from './composer.js?v=20';
-import { FILTERS, FRAMES, filtered, compose, styled } from './editor.js?v=20';
-import { createPad, padText, PLAIN } from './pad.js?v=20';
-import { TEMPLATES, drawTemplate, thumbnail } from './templates.js?v=20';
-import { createLive, smoothPhoto } from './live.js?v=20'; // live = màu xem trực tiếp trên khung ngắm
-import { loadVision, findSubjects, background, aiReady, loaded } from './vision.js?v=20';
-import { OK_TEXT, alignPerson, alignCircles, tipFor, recommendText } from './advice.js?v=20';
-import { autoTone } from './tone.js?v=20';
-import { canRecord, record, paint, fileName } from './record.js?v=20';
+import { W, H, suggest, toGray, createTracker, framedWell, lightOf, mostStriking } from './composer.js?v=21';
+import { FILTERS, FRAMES, filtered, compose, styled } from './editor.js?v=21';
+import { createPad, padText, PLAIN } from './pad.js?v=21';
+import { TEMPLATES, drawTemplate, thumbnail } from './templates.js?v=21';
+import { createLive, smoothPhoto } from './live.js?v=21'; // live = màu xem trực tiếp trên khung ngắm
+import { loadVision, findSubjects, background, aiReady, loaded } from './vision.js?v=21';
+import { OK_TEXT, alignPerson, alignCircles, tipFor, recommendText } from './advice.js?v=21';
+import { autoTone } from './tone.js?v=21';
+import { canRecord, record, paint, fileName } from './record.js?v=21';
 
-const VERSION = 20;          // tăng cùng version.json mỗi lần phát hành
+const VERSION = 21;          // tăng cùng version.json mỗi lần phát hành
 
 const $ = id => document.getElementById(id);
 const wait = ms => new Promise(ok => setTimeout(ok, ms));
