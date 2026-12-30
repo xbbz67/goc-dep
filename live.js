@@ -1,4 +1,4 @@
-// Xem màu trực tiếp trên khung ngắm bằng WebGL. Công thức phải khớp applyFilter trong editor.js.
+// Xem màu trực tiếp trên khung ngắm bằng WebGL. Công thức phải khớp recolour trong editor.js.
 
 const VERTEX = `
 attribute vec2 p; uniform vec4 crop; uniform float flip; varying vec2 uv;
@@ -12,7 +12,10 @@ void main() {
 const FRAGMENT = `
 precision highp float;
 varying vec2 uv; uniform sampler2D img; uniform vec3 gain; uniform vec3 tone; // contrast, sat, fade
+uniform vec3 tint; uniform vec3 wash; uniform vec4 pad; // k, depth, vivid, curve
 uniform vec3 soft; // bước ngang, bước dọc, độ mịn
+float luma(vec3 c) { return dot(c, vec3(.299, .587, .114)); }
+float middle(vec3 c) { float x = clamp(luma(c), 0., 1.); return 4. * x * (1. - x); }
 vec3 smoothSkin(vec3 c) {
   vec3 sum = c; float n = 1.;
   for (int ring = 1; ring <= 3; ring++) for (int k = 0; k < 8; k++) {
@@ -28,10 +31,17 @@ vec3 smoothSkin(vec3 c) {
 void main() {
   vec3 c = texture2D(img, uv).rgb;
   if (soft.z > 0.) c = smoothSkin(c);
+  c *= pad.x;
+  vec3 plain = c;
   c *= gain;
-  float l = dot(c, vec3(.299, .587, .114));
-  c = l + (c - l) * tone.y;
-  gl_FragColor = vec4((c - 128. / 255.) * tone.x + 128. / 255. + tone.z, 1.);
+  float l = luma(c);
+  c = (l + (c - l) * tone.y - 128. / 255.) * tone.x + 128. / 255. + tone.z;
+  c += tint * middle(c);
+  c = clamp(mix(plain, c, pad.y), 0., 1.);
+  l = luma(c);
+  c = clamp(l + (c - l) * pad.z, 0., 1.);
+  c += pad.w * c * (1. - c) * (1. - c);
+  gl_FragColor = vec4(c + wash * middle(c), 1.);
 }`;
 
 // Trả về hàm vẽ, hoặc null nếu máy không có WebGL (màu vẫn được áp khi chụp).
@@ -56,7 +66,7 @@ export function createLive(canvas) {
     gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
     for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
     for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR);
-    u = Object.fromEntries(['crop', 'flip', 'gain', 'tone', 'soft'].map(n => [n, gl.getUniformLocation(program, n)]));
+    u = Object.fromEntries(['crop', 'flip', 'gain', 'tone', 'soft', 'tint', 'wash', 'pad'].map(n => [n, gl.getUniformLocation(program, n)]));
   }
   setup();
   canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); u = null; });
@@ -71,6 +81,8 @@ export function createLive(canvas) {
     gl.uniform1f(u.flip, flip ? 1 : 0);
     gl.uniform3fv(u.gain, f.gain || [1, 1, 1]);
     gl.uniform3f(u.tone, f.contrast ?? 1, f.sat ?? 1, (f.fade || 0) / 255);
+    gl.uniform4f(u.pad, f.k ?? 1, f.depth ?? 1, f.vivid ?? 1, f.curve || 0);
+    for (const n of ['tint', 'wash']) gl.uniform3fv(u[n], (f[n] || [0, 0, 0]).map(v => v / 255));
     const step = .0035; // theo bề rộng ảnh, để ảnh lưu giống hệt khung ngắm
     gl.uniform3f(u.soft, step * crop[2], step * crop[3] * canvas.width / canvas.height, f.smooth || 0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);

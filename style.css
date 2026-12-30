@@ -46,7 +46,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
   #camera header { position: absolute; top: var(--top); left: 0; background: linear-gradient(rgba(0,0,0,.55), transparent); }
   #camera .icon svg { filter: drop-shadow(0 0 2px #000); }
   #camera #suggest:not(.on) { background: rgba(30,30,32,.75); }
-  #camera #stage:not(.wide) #status { top: 54px; }
+  #camera #stage:not(.wide) #status, #camera #padRead { top: 54px; }
   #camera .controls { height: 82px; }
 }
 
@@ -160,9 +160,40 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .strip { width: 100%; display: flex; gap: 10px; overflow-x: auto; flex: none; padding: 3px; scrollbar-width: none; }
 .strip button { flex: none; padding: 1px 6px; color: var(--muted); font-size: 12px; border-radius: 8px; }
 .strip canvas { display: block; width: 60px; height: 60px; border-radius: 8px; border: 2px solid transparent; margin-bottom: 3px; object-fit: cover; }
-#templates canvas, #colors canvas { width: 54px; height: 72px; margin: 0 auto 3px; }
+#templates canvas { width: 54px; height: 72px; margin: 0 auto 3px; }
 .strip .on { color: var(--accent); }
 .strip .on canvas { border-color: var(--accent); }
+#looks { flex: none; gap: 6px; align-items: flex-start; }
+#looks .strip { flex: 1; width: auto; min-width: 0; }
+#padBtn { flex: none; width: 66px; padding-top: 4px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+#padBtn svg { display: block; width: 60px; height: 60px; padding: 17px; margin: 0 auto 3px; border-radius: 8px; color: #fff; background: linear-gradient(to top, rgba(8, 4, 10, .7), transparent 70%), linear-gradient(to right, hsl(335 12% 55%), hsl(335 45% 60%), hsl(20 75% 58%)); }
+
+/* Bảng màu kiểu iPhone (pad.js) */
+.tuner { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.tuner .names { gap: 6px; }
+.tuner .names button { height: 34px; padding: 0 13px; border-radius: 17px; background: rgba(0, 0, 0, .5); color: #fff; font-size: 13px; font-weight: 600; }
+.tuner .names .on { color: var(--accent); }
+.padRow { width: 100%; max-width: 400px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; }
+.padRow .disc { background: rgba(44, 44, 46, .8); }
+.pad { --x: .5; --y: .5; --h: 0; position: relative; width: 136px; height: 136px; border-radius: 28px; cursor: pointer; touch-action: none; box-shadow: 0 0 0 1px rgba(255, 255, 255, .14); background:
+  radial-gradient(circle at calc(16px + (100% - 32px) * var(--x)) calc(16px + (100% - 32px) * var(--y)), rgba(255, 255, 255, .42), transparent 36px),
+  radial-gradient(circle, rgba(255, 255, 255, .5) 1px, transparent 1.7px) 10px 10px / 11.6px 11.6px,
+  linear-gradient(to top, rgba(8, 4, 10, .85), transparent 66%),
+  linear-gradient(to right, hsl(var(--h) 8% 62%), hsl(var(--h) 34% 62%) 55%, hsl(calc(var(--h) + 18) 66% 60%)); }
+.pad.mono { background:
+  radial-gradient(circle at calc(16px + (100% - 32px) * var(--x)) calc(16px + (100% - 32px) * var(--y)), rgba(255, 255, 255, .42), transparent 36px),
+  radial-gradient(circle, rgba(255, 255, 255, .5) 1px, transparent 1.7px) 10px 10px / 11.6px 11.6px,
+  linear-gradient(to top, rgba(4, 4, 6, .85), transparent 66%),
+  linear-gradient(to right, hsl(215 26% 62%), hsl(0 0% 64%), hsl(32 34% 60%)); }
+.pad:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pad i { position: absolute; left: 50%; top: 50%; width: 9px; height: 9px; margin: -4.5px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, .8); }
+.pad b { position: absolute; left: calc(16px + (100% - 32px) * var(--x)); top: calc(16px + (100% - 32px) * var(--y)); width: 28px; height: 28px; margin: -14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, .45); transition: scale .15s; }
+.pad.held b { scale: 1.2; }
+.depth { width: 190px; max-width: 60%; height: 30px; accent-color: var(--accent); }
+.depth:disabled { opacity: .3; }
+.sheet.tuner { left: 0; right: 0; bottom: 0; padding: 30px 8px 8px; border-radius: 0; background: linear-gradient(transparent, rgba(0, 0, 0, .5)); -webkit-backdrop-filter: none; backdrop-filter: none; }
+#padRead { position: absolute; z-index: 4; top: 10px; left: 50%; transform: translateX(-50%); padding: 6px 16px; border-radius: 16px; background: rgba(0, 0, 0, .55); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: pre; pointer-events: none; }
+.tuning #status, .tuning #reco { display: none; }
 #frames button { background: var(--panel); padding: 11px 15px; }
 #frames .on { background: #3a3000; }
 #captionRow { width: 100%; display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; }
@@ -178,7 +209,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
   #camera #suggest { position: absolute; z-index: 4; top: 12px; left: calc(50% - 48px); transform: translateX(-50%); }
   #finder { flex: 1; width: auto; min-width: 0; height: 100%; }
   #stage, #stage.wide { width: auto; height: min(100dvh - 8px, calc((100vw - 240px) / var(--ratio))); }
-  #camera #stage #status, #camera #stage:not(.wide) #status { top: 56px; }
+  #camera #stage #status, #camera #stage:not(.wide) #status, #camera #padRead { top: 56px; }
   .sheet { max-height: calc(100% - 16px); overflow-y: auto; }
   #start { overflow-y: auto; justify-content: safe center; }
   #camera footer { display: flex; width: 146px; height: 100%; }
@@ -191,7 +222,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
   #editor { display: grid; grid-template: 1fr repeat(5, auto) 1fr / minmax(0, 1fr) min(46vw, 400px); gap: 8px 14px; }
   #resultWrap { grid-area: 1 / 1 / -1 / 2; height: 100%; }
   #info { grid-row: 2; }
-  #filters { grid-row: 3; }
+  #looks { grid-row: 3; }
+  #photoPad { grid-row: 3 / 6; }
   #frames { grid-row: 4; }
   #captionRow { grid-row: 5; }
   #editor footer { grid-row: 6; }

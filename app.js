@@ -1,13 +1,14 @@
-import { W, H, suggest, toGray, createTracker, framedWell, lightOf, mostStriking } from './composer.js?v=19';
-import { FILTERS, FRAMES, filtered, compose, brighten } from './editor.js?v=19';
-import { TEMPLATES, drawTemplate, thumbnail } from './templates.js?v=19';
-import { createLive, smoothPhoto } from './live.js?v=19'; // live = màu xem trực tiếp trên khung ngắm
-import { loadVision, findSubjects, background, aiReady, loaded } from './vision.js?v=19';
-import { OK_TEXT, alignPerson, alignCircles, tipFor, recommendText } from './advice.js?v=19';
-import { autoTone } from './tone.js?v=19';
-import { canRecord, record, paint, fileName } from './record.js?v=19';
+import { W, H, suggest, toGray, createTracker, framedWell, lightOf, mostStriking } from './composer.js?v=20';
+import { FILTERS, FRAMES, filtered, compose, styled } from './editor.js?v=20';
+import { createPad, padText, PLAIN } from './pad.js?v=20';
+import { TEMPLATES, drawTemplate, thumbnail } from './templates.js?v=20';
+import { createLive, smoothPhoto } from './live.js?v=20'; // live = màu xem trực tiếp trên khung ngắm
+import { loadVision, findSubjects, background, aiReady, loaded } from './vision.js?v=20';
+import { OK_TEXT, alignPerson, alignCircles, tipFor, recommendText } from './advice.js?v=20';
+import { autoTone } from './tone.js?v=20';
+import { canRecord, record, paint, fileName } from './record.js?v=20';
 
-const VERSION = 19;          // tăng cùng version.json mỗi lần phát hành
+const VERSION = 20;          // tăng cùng version.json mỗi lần phát hành
 
 const $ = id => document.getElementById(id);
 const wait = ms => new Promise(ok => setTimeout(ok, ms));
@@ -809,24 +810,31 @@ $('templates').replaceChildren(...TEMPLATES.map((t, i) => {
 
 /* ---------- Màu, độ sáng, mịn da trên khung ngắm ---------- */
 let liveIdx = 0, liveKey = '', ev = 0, beauty = false;
+// Mỗi kiểu màu nhớ riêng chỗ chấm trắng trên bảng kéo, lần sau mở app vẫn còn.
+const pads = FILTERS.map(() => ({ ...PLAIN }));
+try {
+  const kept = JSON.parse(recall('pads')) || {}, fit = (v, lo, or) => Number.isFinite(v) ? clamp(Math.round(v), lo, 100) : or;
+  FILTERS.forEach((f, i) => { const p = kept[f.name]; if (p) pads[i] = { tone: fit(p.tone, -100, 0), color: fit(p.color, -100, 0), depth: fit(p.depth, 0, 100) }; });
+} catch { /* dùng mặc định */ }
+const tuned = p => !!(p.tone || p.color);   // "Gốc" mà đã kéo bảng thì cũng là một màu
 const SMOOTH = .75;
 const liveCanvas = $('live');
 let drawLive; // chỉ mở WebGL khi thật sự cần xem màu
 
 function renderLive() {
-  if (!(liveIdx || ev || beauty) || !(drawLive ??= createLive(liveCanvas) || false)) { liveCanvas.hidden = true; return; }
-  const f = { ...brighten(FILTERS[liveIdx], ev), smooth: beauty ? SMOOTH : 0 };
+  const p = pads[liveIdx];
+  if (!(liveIdx || ev || beauty || tuned(p)) || !(drawLive ??= createLive(liveCanvas) || false)) { liveCanvas.hidden = true; return; }
+  const f = { ...styled(FILTERS[liveIdx], p, ev), smooth: beauty ? SMOOTH : 0 }, look = [liveIdx, p.tone, p.color, p.depth, ev, beauty].join();
   let ok = false;
   if (still) {
-    const key = [liveIdx, ev, beauty].join();
-    if (key === liveKey && !liveCanvas.hidden) return;
-    liveKey = key;
+    if (look === liveKey && !liveCanvas.hidden) return;
+    liveKey = look;
     ok = drawLive(view, [0, 0, 1, 1], false, f);
   } else {
     const r = sourceRect();
     if (!r || video.readyState < 2) return;
     // Bỏ qua khi camera chưa có khung hình mới và không đổi gì (lúc quay thì luôn vẽ, để chép được sang video).
-    const key = [video.currentTime, digital(), liveIdx, ev, beauty].join();
+    const key = [video.currentTime, digital(), look].join();
     if (key === liveKey && !liveCanvas.hidden && !film && !liveRec) return;
     liveKey = key;
     const vw = video.videoWidth, vh = video.videoHeight;
@@ -835,23 +843,15 @@ function renderLive() {
   liveCanvas.hidden = !ok;
 }
 
-function openColors() {
-  const shot = document.createElement('canvas'); shot.width = 120; shot.height = Math.round(120 / ratio);
-  drawSource(shot.getContext('2d'), shot.width, shot.height);
-  $('colors').replaceChildren(...FILTERS.map((f, i) => {
-    const b = document.createElement('button');
-    b.append(filtered(shot, f), f.name);
-    b.classList.toggle('on', i === liveIdx);
-    b.onclick = () => {
-      liveIdx = i;
-      [...$('colors').children].forEach((x, j) => x.classList.toggle('on', j === i));
-      $('colorBtn').classList.toggle('on', i > 0);
-    };
-    return b;
-  }));
-  showPanel('colorPanel');
-}
-$('colorBtn').onclick = openColors;
+const showPadText = () => { $('padRead').textContent = padText(pads[liveIdx], FILTERS[liveIdx]); $('colorBtn').classList.toggle('on', liveIdx > 0 || tuned(pads[0])); };
+const showLivePad = createPad($('colorPanel'), FILTERS, {
+  pick: i => { liveIdx = i; showLivePad(i, pads[i]); showPadText(); },
+  change: showPadText,
+  end: () => remember('pads', JSON.stringify(Object.fromEntries(FILTERS.map((f, i) => [f.name, pads[i]])))),
+  close: () => showPanel(false),
+});
+showPadText();
+$('colorBtn').onclick = () => { showPanel('colorPanel'); showLivePad(liveIdx, pads[liveIdx]); showPadText(); };
 $('beautyBtn').onclick = () => { beauty = !beauty; toggle('beautyBtn', beauty); };
 $('evBtn').onclick = () => { $('evRow').hidden = !$('evRow').hidden; $('evBtn').setAttribute('aria-expanded', !$('evRow').hidden); };
 $('ev').oninput = () => {
@@ -878,6 +878,7 @@ function showPanel(which) {
     if (btn !== 'colorBtn') $(btn).classList.toggle('on', which === id);
   }
   $('zooms').hidden = !!which || mode === 'guiding';
+  $('padRead').hidden = which !== 'colorPanel'; $('finder').classList.toggle('tuning', which === 'colorPanel');
   if (which) offer(null);
 }
 for (const id of ['panel', 'tools', 'settings']) $(SHEETS[id]).onclick = () => showPanel($(id).hidden && id);
@@ -1064,6 +1065,8 @@ $('movieSave').onclick = async () => { if (await saveFile(movie, fileName(movie)
 /* ---------- Chụp và chỉnh ảnh ---------- */
 let photo = null, shotAt = null, frame = 'Không', graded = null, photoEv = 0, clip = null;
 let filterIdx = 0, tone = null; // filterIdx: 0 = màu AI tự chỉnh, từ 1 trở đi là FILTERS[filterIdx - 1]
+let photoPads = [];         // chỗ chấm trắng của từng màu, riêng cho ảnh này
+const PHOTO_LOOKS = [{ name: '✨ AI', hue: 48, ai: true }, ...FILTERS];
 let preview = null;          // bản nhỏ để chỉnh cho mượt; ảnh gốc chỉ xử lý lúc lưu
 const regrade = () => { release(graded); graded = null; }; // đổi màu thì tính lại
 
@@ -1155,9 +1158,9 @@ async function shoot() {
   }
 }
 
-const toned = i => i ? brighten(FILTERS[i - 1], photoEv) : tone;
+const toned = i => styled(i ? FILTERS[i - 1] : tone, photoPads[i], photoEv);
 let sizeText = '';
-const showInfo = () => { $('info').textContent = !filterIdx && tone ? tone.note : sizeText; };
+const showInfo = () => { $('info').textContent = padOpen ? padText(photoPads[filterIdx], PHOTO_LOOKS[filterIdx]) : !filterIdx && tone ? tone.note : sizeText; };
 const setThumb = () => { $('thumb').style.backgroundImage = `url(${filtered(preview, toned(filterIdx), 120).toDataURL('image/jpeg')})`; };
 function setPhoto(c, source, moving, wantLive) {
   if (beauty) { const s = smoothPhoto(c, SMOOTH); if (s !== c) release(c); c = s; }
@@ -1165,7 +1168,8 @@ function setPhoto(c, source, moving, wantLive) {
   sizeText = `${c.width}×${c.height} · ${source}${moving ? ' · có Live' : wantLive ? ' · Live chưa ghi được' : ''}`;
   photo = c; shotAt = new Date(); photoEv = ev; frame = 'Không'; clip = moving;
   // Đã tự chọn màu lúc ngắm thì tôn trọng màu đó, không thì để AI chỉnh.
-  filterIdx = liveIdx ? liveIdx + 1 : prefs.tone ? 0 : 1;
+  filterIdx = liveIdx || tuned(pads[0]) ? liveIdx + 1 : prefs.tone ? 0 : 1;
+  photoPads = [PLAIN, ...pads].map(p => ({ ...p }));
   release(preview); regrade();
   preview = filtered(c, FILTERS[0], Math.min(1080, c.width));
   tone = autoTone(preview, null, photoEv);
@@ -1181,7 +1185,7 @@ async function refineTone(of) {
     if (photo !== of) return;
     tone = autoTone(preview, seen, photoEv); made = null;
     const first = $('filters').firstElementChild;
-    first?.querySelector('canvas')?.replaceWith(filtered(preview, tone, 120));
+    first?.querySelector('canvas')?.replaceWith(filtered(preview, toned(0), 120));
     if (!filterIdx) { regrade(); setThumb(); if (!$('editor').hidden) { render(); if (!calm.matches) $('result').animate?.([{ opacity: .7 }, { opacity: 1 }], 260); } }
   } catch (e) { console.warn('AI không xem được ảnh để chỉnh màu:', e); } finally { release(small1); }
 }
@@ -1189,10 +1193,10 @@ $('thumb').onclick = () => photo ? openEditor() : $('file').click();
 
 function openEditor() {
   $('camera').hidden = true; $('editor').hidden = false;
-  $('filters').replaceChildren(...[{ name: '✨ AI' }, ...FILTERS].map((f, i) => {
+  $('filters').replaceChildren(...PHOTO_LOOKS.map((f, i) => {
     const b = document.createElement('button');
     b.append(filtered(preview, toned(i), 120), f.name);
-    b.onclick = () => { filterIdx = i; regrade(); render(); setThumb(); };
+    b.onclick = () => pickLook(i);
     return b;
   }));
   $('frames').replaceChildren(...FRAMES.map(name => {
@@ -1204,8 +1208,30 @@ function openEditor() {
   $('liveTag').hidden = $('saveLive').hidden = !clip; $('discard').textContent = 'Bỏ ảnh';
   if ($('clip').src) URL.revokeObjectURL($('clip').src);
   if (clip) $('clip').src = URL.createObjectURL(clip); else $('clip').removeAttribute('src');
-  regrade(); render();
+  openPad(false); regrade(); render();
 }
+function pickLook(i) { filterIdx = i; regrade(); render(); setThumb(); }
+
+// Bảng màu lúc chỉnh ảnh: chiếm chỗ hai hàng nút, để ảnh không bị thu nhỏ nhiều.
+let padOpen = false, padFrame = 0;
+const showPhotoPad = createPad($('photoPad'), PHOTO_LOOKS, {
+  pick: i => { pickLook(i); showPhotoPad(i, photoPads[i]); },
+  // Đang kéo thì vẽ bản vừa đủ cho màn hình để theo kịp ngón tay, thả ra mới vẽ bản nét.
+  change: () => { padFrame ||= requestAnimationFrame(() => { padFrame = 0; if (photo && !$('editor').hidden) { regrade(); render(Math.min(preview.width, $('result').clientWidth * 2)); } }); },
+  end: () => {
+    cancelAnimationFrame(padFrame); padFrame = 0;
+    if (!photo) return;
+    regrade(); render(); setThumb();
+    $('filters').children[filterIdx]?.querySelector('canvas')?.replaceWith(filtered(preview, toned(filterIdx), 120));
+  },
+  close: () => { openPad(false); render(); },
+});
+function openPad(on) {
+  padOpen = on; $('photoPad').hidden = !on; $('looks').hidden = $('frames').hidden = on; $('padBtn').setAttribute('aria-expanded', on);
+  if (on) showPhotoPad(filterIdx, photoPads[filterIdx]);
+  else { const s = $('filters'), b = s.children[filterIdx]; s.scrollLeft = b.offsetLeft - s.offsetLeft - (s.clientWidth - b.offsetWidth) / 2; }
+}
+$('padBtn').onclick = () => { openPad(true); render(); };
 
 // Giữ nút LIVE để xem đoạn chuyển động; giữ vào ảnh để so với ảnh gốc.
 function playClip(on) {
@@ -1227,15 +1253,15 @@ $('result').addEventListener('pointerdown', () => compare(true));
 for (const id of ['result', 'liveTag']) $(id).addEventListener('contextmenu', e => e.preventDefault());
 for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, () => { compare(false); if (!$('clip').hidden) playClip(false); });
 
-function render() {
+function render(width) {
   if (comparing) return;
   showInfo();
-  graded ||= filtered(preview, toned(filterIdx));
+  graded ||= filtered(preview, toned(filterIdx), width);
   compose($('result'), graded, frame, $('caption').value.trim(), shotAt, photo);
   if (clip) { $('liveTag').style.left = $('result').offsetLeft + 8 + 'px'; $('liveTag').style.top = $('result').offsetTop + 8 + 'px'; }
   [...$('filters').children].forEach((b, i) => b.classList.toggle('on', i === filterIdx));
   [...$('frames').children].forEach((b, i) => b.classList.toggle('on', FRAMES[i] === frame));
-  $('captionRow').hidden = frame !== 'Thông tin';
+  $('captionRow').hidden = padOpen || frame !== 'Thông tin';
 }
 $('caption').value = recall('caption') || '';
 $('caption').oninput = () => { remember('caption', $('caption').value); render(); };
@@ -1260,7 +1286,7 @@ $('save').onclick = async () => {
   const ready = () => { saving = false; $('save').disabled = false; $('save').textContent = '✓ Lưu'; };
   saving = true; $('save').disabled = true; $('save').textContent = 'Đang xử lý…';
   try {
-    const key = [shotAt.getTime(), filterIdx, filterIdx ? '' : tone.note, frame, $('caption').value].join();
+    const key = [shotAt.getTime(), filterIdx, filterIdx ? '' : tone.note, Object.values(photoPads[filterIdx]), frame, $('caption').value].join();
     if (made?.key !== key) {
       await wait(30); // cho nút kịp đổi chữ
       let full = filtered(photo, toned(filterIdx));

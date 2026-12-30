@@ -1,5 +1,5 @@
-import { createAI } from './vision-core.js?v=19';
-import { nameOf, sceneOf, sceneFrom } from './labels.js?v=19';
+import { createAI } from './vision-core.js?v=20';
+import { nameOf, sceneOf, sceneFrom } from './labels.js?v=20';
 
 // Hai AI của Google, đã train sẵn: EfficientDet-Lite2 tìm vị trí (80 loại), EfficientNet-Lite2 đọc tên (1.000 loại).
 // Khung cảnh do một bộ nhỏ tự train thêm (ai/scene.bin). Chạy ngay trên máy: ảnh không được gửi đi đâu.
@@ -29,7 +29,7 @@ let loading = null, deaths = 0;
 export let background = false, aiReady = false, loaded = 0; // loaded: đã tải được bao nhiêu phần, 0..1
 function startWorker() {
   return new Promise((yes, no) => {
-    const w = new Worker(new URL('./vision-worker.js?v=19', import.meta.url), { type: 'module' });
+    const w = new Worker(new URL('./vision-worker.js?v=20', import.meta.url), { type: 'module' });
     const waiting = new Map(); let n = 0, bad = 0, timer = 0, up = false, heard = false;
     // Luồng nền chết hay treo: trả lỗi cho mọi lượt đang chờ để app không đứng, lần sau mở luồng mới.
     const die = (why, network = false) => {

@@ -65,7 +65,7 @@ export async function createAI(inWorker, report = () => {}) {
   const classifier = await start(ImageClassifier, 2, classify, { scoreThreshold: 0, maxResults: -1 })
     .catch(e => { console.warn('Không nạp được mô hình đọc tên:', e); return null; });
   // Bộ nhận khung cảnh tự train thêm (hơn 2.500 ảnh, nhiều quán và phố châu Á): đọc 1.000 điểm của mô hình trên rồi đoán cảnh.
-  const weights = await fetch(at('scene.bin?v=19')).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
+  const weights = await fetch(at('scene.bin?v=20')).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
     .then(b => new Float32Array(b)).catch(e => { console.warn('Không nạp được bộ nhận khung cảnh:', e); return null; });
   const PLACES = ['none', 'cafe', 'street', 'sea', 'mountain', 'lake', 'temple', 'building', 'field', 'garden', 'home'], N = PLACES.length;
   const placeOf = scores => {

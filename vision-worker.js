@@ -1,4 +1,4 @@
-import { createAI } from './vision-core.js?v=19';
+import { createAI } from './vision-core.js?v=20';
 // Ở luồng nền, AI cần WebGL trên OffscreenCanvas (iPhone từ iOS 17). Máy không có thì báo ngay, khỏi tải 14 MB rồi mới biết.
 const able = () => { try { const c = new OffscreenCanvas(1, 1); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; } };
 const ready = able() ? createAI(true, loaded => postMessage({ loaded })) : Promise.reject(new Error('luồng nền không có WebGL'));
