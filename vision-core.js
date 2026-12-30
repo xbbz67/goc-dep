@@ -61,6 +61,13 @@ function openUp(bytes) {
   };
 }
 
+// 80 loại của AI tìm vị trí, đúng thứ tự lúc train things.bin.
+const SEEN = ('person,bicycle,car,motorcycle,airplane,bus,train,truck,boat,traffic light,fire hydrant,stop sign,parking meter,bench,bird,cat,dog,horse,'
+  + 'sheep,cow,elephant,bear,zebra,giraffe,backpack,umbrella,handbag,tie,suitcase,frisbee,skis,snowboard,sports ball,kite,baseball bat,baseball glove,'
+  + 'skateboard,surfboard,tennis racket,bottle,wine glass,cup,fork,knife,spoon,bowl,banana,apple,sandwich,orange,broccoli,carrot,hot dog,pizza,donut,'
+  + 'cake,chair,couch,potted plant,bed,dining table,toilet,tv,laptop,mouse,remote,keyboard,cell phone,microwave,oven,toaster,sink,refrigerator,book,'
+  + 'clock,vase,scissors,teddy bear,hair drier,toothbrush').split(',');
+
 // report(0..1): đã tải được bao nhiêu phần.
 export async function createAI(inWorker, report = () => {}) {
   const wasm = inWorker ? 'vision_wasm_module_internal' : 'vision_wasm_internal';
@@ -89,7 +96,7 @@ export async function createAI(inWorker, report = () => {}) {
   const reader = await start(ImageEmbedder, 2, classify.then(b => { namesOf = openUp(b); return b; }), {})
     .catch(e => { console.warn('Không nạp được mô hình đọc tên:', e); return null; });
   // Bộ nhận khung cảnh tự train thêm (hơn 3.000 ảnh, nhiều quán và phố châu Á): đọc 1.280 đặc trưng của mô hình trên rồi đoán cảnh.
-  const weights = await fetch(at('places.bin?v=21')).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
+  const weights = await fetch(at('places.bin?v=22')).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
     .then(b => new Float32Array(b)).catch(e => { console.warn('Không nạp được bộ nhận khung cảnh:', e); return null; });
   const PLACES = ['none', 'cafe', 'street', 'sea', 'mountain', 'lake', 'temple', 'building', 'field', 'garden', 'home'], N = PLACES.length;
   const placeOf = f => {
@@ -99,9 +106,27 @@ export async function createAI(inWorker, report = () => {}) {
     return PLACES.map((id, k) => [id, e[k] / sum]);
   };
 
+  // Bộ đọc tên đồ vật tự train thêm: ngoài 1.280 đặc trưng còn xét AI đầu gọi vật đó là gì, chắc bao nhiêu. Tệp: K số bù, K thang đo, rồi mỗi trọng số một byte.
+  const names2 = await fetch(at('things.bin?v=22')).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); }).then(a => {
+    const K = a.byteLength / (8 + DEEP + 82);
+    if (!Number.isInteger(K)) throw new Error('tệp sai cỡ');
+    return { K, b: new Float32Array(a, 0, K), s: new Float32Array(a, 4 * K, K), w: new Int8Array(a, 8 * K) };
+  }).catch(e => { console.warn('Không nạp được bộ đọc tên đồ vật:', e); return null; });
+  const thingsOf = (f, d) => { // d: vật do AI đầu tìm ra; không có là đọc cả ảnh
+    if (!names2) return null;
+    const { K, b, s, w } = names2, z = new Float64Array(K), out = new Float32Array(K);
+    const add = (j, v) => { for (let k = 0, o = j * K; k < K; k++) z[k] += w[o + k] * v; };
+    for (let j = 0; j < DEEP; j++) if (f[j]) add(j, f[j]);
+    if (d) { const i = SEEN.indexOf(d.label); if (i >= 0) { add(DEEP + i, d.score); add(DEEP + 80, 1); } } else add(DEEP + 81, 1);
+    let top = -1e9, sum = 0;
+    for (let k = 0; k < K; k++) { z[k] = z[k] * s[k] + b[k]; if (z[k] > top) top = z[k]; }
+    for (let k = 0; k < K; k++) sum += z[k] = Math.exp(z[k] - top);
+    for (let k = 0; k < K; k++) out[k] = z[k] / sum;
+    return out;
+  };
+
   const read = (image, box) => reader.embed(image, box ? { regionOfInterest: box } : undefined).embeddings[0].floatEmbedding;
   const best = f => namesOf(f).sort((a, b) => b[1] - a[1]).slice(0, 12);
-  const guess = (image, box) => reader && best(read(image, box));
   // quick: chỉ cần vị trí (lúc căn vào mẫu), bỏ bước đọc tên cho nhanh.
   return (image, quick) => {
     const W = image.width, H = image.height;
@@ -112,9 +137,12 @@ export async function createAI(inWorker, report = () => {}) {
     if (quick) return { found, whole: null, place: null };
     const size = d => d.score * Math.sqrt(d.w * d.h), pad = .56; // nới mỗi bên 6%
     for (const d of found.filter(d => d.label !== 'person' && d.w * d.h > .008).sort((a, b) => size(b) - size(a)).slice(0, 4))
-      d.guesses = guess(image, { left: Math.max(0, d.x - pad * d.w), top: Math.max(0, d.y - pad * d.h),
-        right: Math.min(1, d.x + pad * d.w), bottom: Math.min(1, d.y + pad * d.h) });
+      if (reader) {
+        const f = read(image, { left: Math.max(0, d.x - pad * d.w), top: Math.max(0, d.y - pad * d.h),
+          right: Math.min(1, d.x + pad * d.w), bottom: Math.min(1, d.y + pad * d.h) });
+        d.guesses = best(f); d.things = thingsOf(f, d);
+      }
     const all = reader && read(image);
-    return { found, whole: all && best(all), place: all && placeOf(all) };
+    return { found, whole: all && best(all), things: all && thingsOf(all), place: all && placeOf(all) };
   };
 }

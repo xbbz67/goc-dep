@@ -84,3 +84,51 @@ export function sceneOf(guesses) {
   const mixed = (best[0].id === 'sea' || best[0].id === 'lake') && Math.min(...water) > .25 * best[1];
   return { id: best[0].id, name: mixed ? 'cảnh sông nước' : best[0].name, score: best[1], total };
 }
+
+// Bộ đọc tên tự train thêm (hơn 11.000 ảnh có người khoanh vật và ghi tên, gồm cả món Việt): 151 tên, thứ tự khớp với ai/things.bin.
+// Không dấu: món ăn, dấu chấm: đồ vật, dấu sao: con vật. Số 0 là "chẳng có gì đáng gọi tên".
+const THINGS = [null, ...(
+  'tách cà phê,ly,trà,ấm trà,bia,ly vang,cocktail,nước ép,chai,lon nước,bánh kem,bánh ngọt,bánh quy,bánh donut,'
+  + 'bánh vòng,bánh mì,bánh mì kẹp,burger,hot dog,pizza,mì Ý,sushi,bánh taco,khoai chiên,bánh kếp,kem,kẹo,salad,phô mai,'
+  + 'trứng,tôm,cua,hàu sò,dâu tây,táo,chuối,cam,chanh,nho,dưa hấu,dứa,đào,lựu,cà chua,ớt chuông,nấm,bí ngô,rau,món ăn,'
+  + '.hoa,.hoa hồng,.hoa ly,.hoa oải hương,.hoa hướng dương,.chậu cây,.bình hoa,.ô tô,.xe tải,.xe buýt,.xe máy,.xe đạp,'
+  + '.tàu hoả,.thuyền,.máy bay,.trực thăng,.bóng bay,.máy ảnh,.điện thoại,.laptop,.màn hình,.bàn phím,.chuột máy tính,'
+  + '.tai nghe,.đồng hồ,.sách,.đàn guitar,.đàn piano,.đàn violin,.trống,.micro,.giày,.dép,.túi xách,.ba lô,.vali,.mũ,'
+  + '.kính mắt,.trang sức,.mỹ phẩm,.nước hoa,.ô,.nến,.đèn,.đèn lồng,*gấu bông,.búp bê,.đồ chơi,.tượng,.tranh ảnh,'
+  + '.cây thông,.gối,.ghế,.sofa,.giường,.bàn,.đài phun nước,.quả bóng,.lều,*chó,*mèo,*chim,*vịt,*gà,*cá,*sứa,*ngựa,'
+  + '*trâu bò,*dê cừu,*hươu nai,*khỉ,*thỏ,*chuột nhỏ,*sóc,*lợn,*voi,*mèo lớn,*gấu,*cáo,*rùa,*thằn lằn,*rắn,*ếch,*bướm,'
+  + '*côn trùng,*ốc sên,tô bún phở,gỏi cuốn,bánh xèo,đĩa cơm,trà sữa,nồi lẩu,dimsum,tokbokki,gà rán,sầu riêng,thanh long,'
+  + 'xoài,.hoa sen,.hoa đào,.hoa tulip,.bó hoa'
+).split(',').map(t => t[0] === '.' ? { kind: 'thing', name: t.slice(1) } : t[0] === '*' ? { kind: 'animal', name: t.slice(1) } : { kind: 'food', name: t })];
+// Chưa chắc là loại nào nhưng chắc cả nhóm thì gọi tên chung: "hoa" vẫn hơn là đoán bừa hoa gì.
+const GROUPS = Object.entries({
+  'đồ uống': 'tách cà phê,ly,trà,bia,ly vang,cocktail,nước ép,trà sữa,lon nước,chai',
+  'bánh': 'bánh kem,bánh ngọt,bánh quy,bánh donut,bánh vòng,bánh mì,bánh kếp',
+  'hoa': '.hoa,hoa hồng,hoa ly,hoa oải hương,hoa hướng dương,hoa sen,hoa đào,hoa tulip,bó hoa',
+  'trái cây': 'dâu tây,táo,chuối,cam,chanh,nho,dưa hấu,dứa,đào,lựu,sầu riêng,thanh long,xoài,cà chua',
+  'món ăn': 'món ăn,mì Ý,salad,đĩa cơm,tô bún phở,bánh mì kẹp,burger,hot dog,pizza,sushi,bánh taco,khoai chiên,gà rán,tôm,cua,hàu sò,trứng,phô mai,'
+    + 'tokbokki,nồi lẩu,dimsum,gỏi cuốn,bánh xèo,rau,ớt chuông,nấm,kẹo,kem,bánh kem,bánh ngọt,bánh quy,bánh donut,bánh vòng,bánh mì,bánh kếp',
+  'nhạc cụ': '.đàn guitar,đàn piano,đàn violin,trống,micro',
+  'xe': '.ô tô,xe tải,xe buýt,xe máy,xe đạp',
+  'chim': '*chim,vịt,gà',
+  'con vật': '*chó,mèo,chim,vịt,gà,ngựa,trâu bò,dê cừu,hươu nai,khỉ,thỏ,chuột nhỏ,sóc,lợn,voi,mèo lớn,gấu,cáo,rùa,thằn lằn,rắn,ếch,cá',
+  'côn trùng': '*bướm,côn trùng,ốc sên',
+  'túi': '.túi xách,ba lô,vali',
+  'giày dép': '.giày,dép',
+  'đồ chơi': '.gấu bông,búp bê,đồ chơi,quả bóng',
+  'đèn': '.đèn,đèn lồng,nến',
+  'bàn ghế': '.ghế,sofa,giường,bàn',
+}).map(([name, of]) => {
+  const mark = of[0], ids = (mark === '.' || mark === '*' ? of.slice(1) : of).split(',').map(n => THINGS.findIndex(t => t?.name === n));
+  return { name, kind: { '.': 'thing', '*': 'animal' }[mark] || 'food', ids };
+}).sort((a, b) => a.ids.length - b.ids.length);
+// Vật nền hiếm khi là thứ người ta muốn chụp.
+const BACK = new Set(['ghế', 'sofa', 'giường', 'bàn', 'bàn ghế', 'gối', 'màn hình', 'bàn phím', 'chuột máy tính']);
+// p: xác suất của từng tên. Trả về { kind, name, score, minor } hoặc null. one: mức chắc để gọi đích danh, all: để gọi tên chung.
+export function thingFrom(p, one = .35, all = .55) {
+  let k = 0; for (let i = 1; i < p.length; i++) if (p[i] > p[k]) k = i;
+  const say = (t, score) => ({ kind: t.kind, name: t.name, score, minor: BACK.has(t.name) });
+  if (k && p[k] >= one) return say(THINGS[k], p[k]);
+  for (const g of GROUPS) { const s = g.ids.reduce((a, i) => a + p[i], 0); if (s >= all) return say(g, s); }
+  return null;
+}
