@@ -63,10 +63,10 @@ export function nameOf(guesses) {
   }
   return [...sum.values()].sort((a, b) => b.score - a.score);
 }
-// Từ bộ nhận khung cảnh tự train. scores: [[tên cảnh, xác suất]…]. Quán dễ nhầm với phòng khách, bếp nên phải chắc hơn mới gọi.
+// Từ bộ nhận khung cảnh tự train. scores: [[tên cảnh, xác suất]…]. 'home' là phòng ở nhà: học riêng để không gọi nhầm là quán, thấy thì im lặng.
 export function sceneFrom(scores) {
   const [id, score] = scores.reduce((a, b) => b[1] > a[1] ? b : a);
-  if (id === 'none' || score < (id === 'cafe' ? .5 : .4)) return null;
+  if (id === 'none' || id === 'home' || score < (id === 'cafe' ? .5 : .4)) return null;
   const p = Object.fromEntries(scores), mixed = (id === 'sea' || id === 'lake') && Math.min(p.sea, p.lake) > .25 * score;
   return { id, name: mixed ? 'cảnh sông nước' : SCENES.find(s => s.id === id).name, score, total: 1 };
 }

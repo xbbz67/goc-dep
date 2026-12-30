@@ -1,13 +1,13 @@
-import { W, H, suggest, toGray, createTracker, framedWell, lightOf, mostStriking } from './composer.js?v=18';
-import { FILTERS, FRAMES, filtered, compose, brighten } from './editor.js?v=18';
-import { TEMPLATES, drawTemplate, thumbnail } from './templates.js?v=8';
-import { createLive, smoothPhoto } from './live.js?v=18'; // live = màu xem trực tiếp trên khung ngắm
-import { loadVision, findSubjects, background } from './vision.js?v=18';
-import { OK_TEXT, alignPerson, alignCircles, tipFor, recommendText } from './advice.js?v=18';
-import { autoTone } from './tone.js?v=18';
-import { canRecord, record, paint, fileName } from './record.js?v=18';
+import { W, H, suggest, toGray, createTracker, framedWell, lightOf, mostStriking } from './composer.js?v=19';
+import { FILTERS, FRAMES, filtered, compose, brighten } from './editor.js?v=19';
+import { TEMPLATES, drawTemplate, thumbnail } from './templates.js?v=19';
+import { createLive, smoothPhoto } from './live.js?v=19'; // live = màu xem trực tiếp trên khung ngắm
+import { loadVision, findSubjects, background, aiReady, loaded } from './vision.js?v=19';
+import { OK_TEXT, alignPerson, alignCircles, tipFor, recommendText } from './advice.js?v=19';
+import { autoTone } from './tone.js?v=19';
+import { canRecord, record, paint, fileName } from './record.js?v=19';
 
-const VERSION = 18;          // tăng cùng version.json mỗi lần phát hành
+const VERSION = 19;          // tăng cùng version.json mỗi lần phát hành
 
 const $ = id => document.getElementById(id);
 const wait = ms => new Promise(ok => setTimeout(ok, ms));
@@ -17,9 +17,12 @@ const small = document.createElement('canvas');
 small.width = W; small.height = H;
 const sctx = small.getContext('2d', { willReadFrequently: true });
 
+// Safari chặn cookie thì đụng tới localStorage là lỗi: app vẫn phải chạy, chỉ không nhớ được cài đặt.
+const recall = key => { try { return localStorage.getItem(key); } catch { return null; } };
+const remember = (key, value) => { try { localStorage.setItem(key, value); } catch { /* không nhớ được */ } };
 const prefs = { auto: true, tips: true, live: false, tone: true, smooth: true, grid: true };
-try { Object.assign(prefs, JSON.parse(localStorage.getItem('prefs'))); } catch { /* dùng mặc định */ }
-const savePrefs = () => { try { localStorage.setItem('prefs', JSON.stringify(prefs)); } catch { /* chế độ riêng tư */ } };
+try { Object.assign(prefs, JSON.parse(recall('prefs'))); } catch { /* dùng mặc định */ }
+const savePrefs = () => remember('prefs', JSON.stringify(prefs));
 
 let still = null;            // ảnh mở từ máy; null = dùng camera
 let pan = { x: 0, y: 0 };    // kéo để giả lập lia máy khi dùng ảnh
@@ -32,6 +35,7 @@ let template = 0, opacity = 70, ghost = true;
 let dirty = true;            // chỉ vẽ lại khi có gì thay đổi, để máy không nóng và lag
 let shooting = false, film = null, videoMode = false;
 const onCamera = () => !$('camera').hidden;
+const release = c => { if (c) c.width = c.height = 0; }; // trả bộ nhớ canvas ngay, vì iPhone thu hồi rất chậm
 
 function setStatus(text, active = false, good = false) {
   if ($('status').textContent !== text) $('status').textContent = text;
@@ -76,7 +80,7 @@ async function uncover() {
 
 // 60 hình/giây cho khung ngắm. Máy nào phải giảm độ nét mới lên được 60, hoặc trời tối cần phơi sáng lâu, thì dùng 30.
 let fps = 30, dim = false, can60 = {};
-try { can60 = JSON.parse(localStorage.getItem('fps60')) || {}; } catch { /* thử lại từ đầu */ }
+try { can60 = JSON.parse(recall('can60')) || {}; } catch { /* thử lại từ đầu */ }
 const lensName = () => lens < 1 ? 'ultra' : facing;
 const pickFps = name => { fps = prefs.smooth && !dim && can60[name] ? 60 : 30; };
 const quality = () => ({ width: { ideal: 1920 }, height: { ideal: 1440 }, frameRate: { ideal: fps } });
@@ -86,16 +90,17 @@ async function tuneFps() {
   if (!t || still || film || want === fps) return;
   settling = true; hold(false);
   const area = s => (s.width || 0) * (s.height || 0), before = area(t.getSettings());
+  const gone = () => stream?.getVideoTracks()[0] !== t; // vừa đổi camera giữa chừng thì kết quả này không nói lên gì
   try {
     fps = want;
     await applyTrack();
-    if (want === 60) {
+    if (want === 60 && !gone()) {
       const now = t.getSettings();
       can60[name] = now.frameRate > 45 && area(now) >= before * .98;
-      try { localStorage.setItem('fps60', JSON.stringify(can60)); } catch { /* chế độ riêng tư */ }
+      remember('can60', JSON.stringify(can60));
       if (!can60[name]) { fps = 30; await applyTrack(); }
     }
-  } catch { fps = 30; can60[name] = false; } finally { settling = false; uncover(); }
+  } catch { if (!gone()) { fps = 30; can60[name] = false; } } finally { settling = false; if (!opening) uncover(); }
 }
 setInterval(() => {
   if (!live || still || !onCamera() || document.hidden || film || shooting || mode !== 'idle' || fingers.size || !prefs.smooth || !can60[lensName()]) return;
@@ -127,18 +132,22 @@ async function openStream(pick) {
 }
 
 // Web không đọc được tên máy, nên hỏi thẳng camera xem có những ống kính và mức zoom nào.
+let noUltra = false; // ống góc rộng đã thử mà không mở được
+// Camera bị máy ngắt mà chưa mở lại được.
+const dead = () => live && !still && stream?.getVideoTracks()[0]?.readyState !== 'live';
 async function readLenses() {
   const t = stream.getVideoTracks()[0], s = t.getSettings?.() || {}, z = t.getCapabilities?.().zoom;
   lens = hwNow = 1; ultraId = null; mainId = s.deviceId;
   hw = z && z.max > z.min ? { min: z.min, max: z.max, step: z.step || 0, base: s.zoom || Math.max(1, z.min) } : null;
-  if (facing === 'environment' && !(hw && hw.min / hw.base < 0.7)) {
+  if (facing === 'environment' && !noUltra && !(hw && hw.min / hw.base < 0.7)) {
     const all = await navigator.mediaDevices.enumerateDevices().catch(() => []);
     ultraId = all.find(d => d.kind === 'videoinput' && d.deviceId !== mainId
       && /ultra|siêu rộng|cực rộng/i.test(d.label))?.deviceId || null;
   }
 }
 
-async function startCamera() {
+// to: camera cần mở. Mở được rồi mới đổi `facing`, để lỡ bị từ chối thì hình không bị lật ngược.
+async function startCamera(to = facing) {
   if (opening) return;
   if (!navigator.mediaDevices?.getUserMedia) {
     setStatus('Trình duyệt chặn camera: cần mở bằng HTTPS hoặc localhost');
@@ -147,31 +156,44 @@ async function startCamera() {
   opening = true;
   const before = still;
   try {
-    pickFps(facing);
-    await openStream({ facingMode: facing });
+    pickFps(to);
+    await openStream({ facingMode: to });
     if (still !== before) { stream?.getTracks().forEach(t => t.stop()); stream = null; return; } // user opened a photo meanwhile
+    facing = to;
     await readLenses();
-    still = null;
+    still = null; release(before);
     goLive();
     if (flashOn && facing === 'environment') applyTrack().catch(() => setFlash(false));
     tuneFps();
   } catch (e) {
-    if (still === before) setStatus(e.name === 'NotAllowedError' ? 'Bạn chưa cho phép dùng camera'
+    const why = e.name === 'NotAllowedError' ? 'Bạn chưa cho phép dùng camera'
       : e.name === 'NotFoundError' ? 'Không tìm thấy camera, hãy mở ảnh có sẵn'
-      : 'Không mở được camera: ' + e.message);
+      : 'Không mở được camera: ' + e.message;
+    if (still !== before) { /* đã chuyển sang xem ảnh, không cần báo */ }
+    else if (dead()) { resetGuide(); setStatus(why + '\nChạm vào màn hình để mở lại', true); }
+    else if (live) { pickFps(lensName()); notify(why); } // camera cũ, hoặc ảnh đang mở, vẫn còn đó
+    else setStatus(why);
   } finally { opening = false; uncover(); }
 }
 
 function useStill(source) {
   if (videoMode) setVideoMode(false);
   stream?.getTracks().forEach(t => t.stop());
-  stream = null; still = source; pan = { x: 0, y: 0 };
+  release(still);
+  stream = null; still = source; pan = { x: 0, y: 0 }; viewKey = '';
   coverId++; cover.hidden = true;
   setFlash(false);
   goLive();
 }
 
-let visionReady = false;
+// Tải AI trong lúc người dùng đang ngắm. Rớt mạng, hay AI chết giữa chừng, thì lát sau tự thử lại.
+let fetching = false;
+async function bringAI() {
+  if (fetching) return;
+  fetching = true;
+  while (!aiReady) { try { await loadVision(); } catch { await wait(30000); } }
+  fetching = false;
+}
 function goLive() {
   live = true;
   $('start').hidden = true;
@@ -179,25 +201,36 @@ function goLive() {
   for (const id of ['shutter', 'suggest', 'panelBtn', 'toolsBtn', 'flashBtn']) $(id).disabled = false;
   $('liveBtn').disabled = $('videoMode').disabled = !canRecord || !!still;
   renderZooms(); resetGuide(); setZoom(1); shown = zoom; rollLive();
-  setTimeout(() => loadVision().then(() => { visionReady = true; }, () => {}), 1500);
+  setTimeout(bringAI, 1500);
 }
 
 /* ---------- Tỉ lệ ảnh ---------- */
 const RATIOS = [['Gốc', 3 / 4], ['9:16', 9 / 16], ['16:9', 16 / 9], ['1:1', 1], ['4:3', 4 / 3]];
-$('ratios').replaceChildren(...RATIOS.map(([name, value], i) => {
+$('ratios').replaceChildren(...RATIOS.map(([name], i) => {
   const b = document.createElement('button');
   b.textContent = name; b.classList.toggle('on', !i); b.setAttribute('aria-pressed', !i);
-  b.onclick = () => {
-    ratio = value; liveKey = '';
-    $('stage').style.setProperty('--ratio', value);
-    $('stage').classList.toggle('wide', value > 3 / 4);
-    for (const c of [view, overlay, liveCanvas]) { c.width = 720; c.height = Math.round(720 / value); }
-    [...$('ratios').children].forEach((x, j) => { x.classList.toggle('on', j === i); x.setAttribute('aria-pressed', j === i); });
-    if (mode !== 'idle') setZoom(1);
-    resetGuide(); rollLive();
-  };
+  b.onclick = () => setRatio(i);
   return b;
 }));
+function setRatio(i) {
+  ratio = RATIOS[i][1]; liveKey = '';
+  $('stage').style.setProperty('--ratio', ratio);
+  $('stage').classList.toggle('wide', ratio > 3 / 4);
+  for (const c of [view, overlay, liveCanvas]) { c.width = 720; c.height = Math.round(720 / ratio); }
+  [...$('ratios').children].forEach((x, j) => { x.classList.toggle('on', j === i); x.setAttribute('aria-pressed', j === i); });
+  if (mode !== 'idle') setZoom(1);
+  resetGuide(); rollLive();
+}
+// Cầm máy ngang thì ảnh cũng sang khổ ngang, dựng máy lên thì trả về khổ dọc.
+const sideways = matchMedia('(orientation: landscape) and (max-height: 480px)');
+let held = false;            // lần trước máy đang cầm ngang?
+function turn() {
+  if (film || shooting || sideways.matches === held) return; // không xoay máy thì giữ nguyên khổ người dùng đã chọn
+  held = sideways.matches;
+  if (held === ratio > 1) return;
+  const i = RATIOS.findIndex(r => Math.abs(r[1] * ratio - 1) < .01);
+  if (RATIOS[i][1] !== ratio) setRatio(i);
+}
 
 /* ---------- Zoom ---------- */
 const minZoom = () => still ? 1 : hw && hw.min / hw.base < 0.7 ? hw.min / hw.base : ultraId ? 0.5 : 1;
@@ -285,16 +318,15 @@ async function settle() {
   try {
     if (wide !== lens < 1) {
       if (pinch) return; // đổi ống kính sau khi nhấc tay, tránh giật giữa chừng
+      let failed = false;
       opening = true;
       try {
         pickFps(wide ? 'ultra' : facing);
         await openStream({ deviceId: { exact: wide ? ultraId : mainId } });
         lens = wide ? 0.5 : 1; hwNow = 1; tuneFps();
         if (flashOn) await applyTrack().catch(() => setFlash(false));
-      } catch {
-        ultraId = null; lens = 1; hwNow = 1; renderZooms();
-        opening = false; startCamera();
-      } finally { opening = false; uncover(); }
+      } catch { failed = true; } finally { opening = false; }
+      if (failed) { noUltra = true; ultraId = null; lens = 1; hwNow = 1; renderZooms(); startCamera(); } else uncover();
     } else if (hw && lens === 1) {
       // Đang zoom thì chỉ phóng bằng hình cho êm, xong mới chỉnh ống kính một lần. Thu nhỏ quá mức ống kính
       // đang giữ thì phải lùi ống kính ngay, và lùi dư ra một chút để còn chỗ trượt tiếp.
@@ -308,8 +340,9 @@ async function settle() {
           await applyTrack(f);
           const got = (t.getSettings().zoom || hw.base * f) / hw.base;
           await frames(1); // hình với mức zoom mới tới chậm hơn một nhịp
+          if (stream?.getVideoTracks()[0] !== t) return; // đã đổi sang camera khác
           hwNow = got;
-        } catch { hw = null; renderZooms(); markZoom(); }
+        } catch { if (stream?.getVideoTracks()[0] !== t) return; hw = null; renderZooms(); markZoom(); }
         uncover();
       }
       if (moving) settleSoon();
@@ -356,6 +389,7 @@ function resetGuide() {
   $('nextIdea').hidden = true; setWell(false); offer(null);
   $('zooms').hidden = sheetOpen();
   noticeUntil = 0; setStatus(idleText());
+  settleSoon(); // lúc đang căn thì ống kính đứng yên, giờ mới chỉnh cho đúng mức zoom
 }
 const idleText = () => template ? TEMPLATES[template].hint : still ? 'Kéo ảnh để lia máy, bấm ✦ để gợi ý' : live ? 'Hướng máy vào cảnh rồi bấm ✦' : '';
 
@@ -376,9 +410,19 @@ let scene = null, subjects = [], subjectAt = { x: 0, y: 0 }; // subjectAt: vị 
 let wantTap = false;                           // AI không nhận ra gì, chờ người dùng chạm chọn
 
 const shot = document.createElement('canvas'), shotCtx = shot.getContext('2d'); // one canvas for every look: iPhone frees them late
+const loadingText = () => `Đang tải AI ${Math.round(loaded * 100)}%, chỉ lần đầu…`;
+// Chờ AI tải xong. Mạng đứng im 25 giây thì thôi, để người dùng tự chạm chọn.
+function awaitAI() {
+  let at = loaded, since = performance.now();
+  return Promise.race([loadVision(), new Promise((_, no) => {
+    const t = setInterval(() => {
+      if (loaded !== at) { at = loaded; since = performance.now(); }
+      if (aiReady || performance.now() - since > 25000) { clearInterval(t); no(new Error('slow')); }
+    }, 500);
+  })]);
+}
 async function look(quick = false) {
-  await Promise.race([loadVision(), wait(25000).then(() => { throw new Error('slow'); })]);
-  visionReady = true;
+  if (!aiReady) await awaitAI();
   const k = 640 / Math.max(1, 1 / ratio), sw = Math.round(k), sh = Math.round(k / ratio);
   if (shot.width !== sw || shot.height !== sh) { shot.width = sw; shot.height = sh; }
   drawSource(shotCtx, sw, sh);
@@ -393,15 +437,19 @@ async function beginSuggest(tap = null, want = null) {
   const at = epoch; // the user may switch template or cancel while the AI is thinking
   scene = null;
   try {
-    setStatus('AI đang xem cảnh…', true);
-    const slow = setTimeout(() => at === epoch && setStatus('Đang tải AI, chỉ lần đầu…', true), 1500);
-    let failed = false;
+    const say = () => { if (at === epoch) setStatus(aiReady ? 'AI đang xem cảnh…' : loadingText(), true); };
+    const saying = setInterval(say, 300);
+    let failed = '';
+    say();
     // Khung đầu có thể bị nhoè vì đang lia máy, nên không thấy gì thì nhìn lại một lần nữa.
     for (let i = 0; i < 2 && !failed && !scene && !found.some(s => !s.minor); i++) {
       if (i) await wait(350);
-      try { ({ subjects: found, scene } = await look()); } catch (e) { console.warn('AI không chạy được:', e); failed = true; }
+      try { ({ subjects: found, scene } = await look()); } catch (e) {
+        console.warn('AI không chạy được:', e); bringAI();
+        failed = e.network || e.message === 'slow' ? 'AI chưa tải được, xem lại mạng.' : 'AI vừa bị ngắt, đang bật lại.';
+      }
     }
-    clearTimeout(slow);
+    clearInterval(saying);
     if (at !== epoch || mode !== 'idle' || !onCamera()) return;
     subjects = found;
     if (want) {
@@ -415,7 +463,7 @@ async function beginSuggest(tap = null, want = null) {
     // Chỉ thấy đồ nền (lò nướng, ghế…) thì hỏi, không đoán bừa.
     else if (subjects[0]?.minor || !propose(false)) {
       wantTap = true;
-      setStatus((failed ? 'AI chưa tải được, xem lại mạng.' : 'Chưa rõ bạn muốn chụp gì.') + '\nChạm vào vật đó nhé', true);
+      setStatus((failed || 'Chưa rõ bạn muốn chụp gì.') + '\nChạm vào vật đó nhé', true);
     }
   } finally { thinking = false; $('suggest').disabled = false; }
 }
@@ -551,7 +599,7 @@ $('reco').onclick = () => { if (offered) beginSuggest(null, offered); };
 
 const checked = () => { const t = TEMPLATES[template]; return !!t.p || (!!t.c && !t.scene); };
 const canScan = () => live && onCamera() && !document.hidden && mode === 'idle' && !thinking && !wantTap && !shooting && !film
-  && !counting && !sheetOpen() && !fingers.size && visionReady && (checked() || (background && !template && (prefs.auto || prefs.tips)));
+  && !counting && !sheetOpen() && !fingers.size && aiReady && !dead() && (checked() || (background && !template && (prefs.auto || prefs.tips)));
 
 // AI có lúc lỡ một nhịp: đang đúng (hoặc đang gợi ý) mà hụt một lần thì bỏ qua, hụt hai lần mới tin.
 let missed = 0;
@@ -589,14 +637,22 @@ function advise({ subjects: found, scene: place }) {
   setStatus(tip ? '💡 ' + tip : idleText());
 }
 
+// Máy để yên, cảnh không đổi: nhìn đủ hai lần rồi thì dùng lại kết quả cho đỡ nóng máy, vài giây mới nhìn lại một lần.
+let seen = null;
+function unchanged(a, b) {
+  let n = 0;
+  for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > 10 && ++n > 25) return false;
+  return true;
+}
 async function scan() {
   let pause = 400;
   if (canScan()) {
-    const at = epoch, t0 = performance.now();
+    const at = epoch, t0 = performance.now(), quick = !!template;
     try {
-      const found = await look(!!template);
-      if (at === epoch && canScan()) advise(found);
-    } catch (e) { console.warn(e); pause = 5000; }
+      const gray = toGray(sample()), again = seen && seen.quick === quick && unchanged(gray, seen.gray);
+      if (!again || seen.looks < 2 || t0 - seen.at > 6000) seen = { found: await look(quick), gray, quick, at: t0, looks: again ? seen.looks + 1 : 1 };
+      if (at === epoch && canScan()) advise(seen.found);
+    } catch (e) { console.warn(e); pause = 5000; bringAI(); }
     // Máy yếu thì nghỉ lâu hơn, để không nóng và lag.
     pause = Math.max(pause, background ? (template ? 450 : 1400) : 1800, (performance.now() - t0) * 2.5);
   }
@@ -638,13 +694,16 @@ function drawOverlay() {
   octx.beginPath(); octx.arc(bx + bw / 2, by + bh / 2, 9, 0, 7); octx.fill();
 }
 
-let lastLoop = 0, painted = -1, lastPaint = 0;
+let lastLoop = 0, painted = -1, lastPaint = 0, viewKey = '';
 function loop(now) {
   requestAnimationFrame(loop); // first, so one bad frame can never freeze the viewfinder
   const dt = Math.min(100, now - lastLoop); lastLoop = now;
   if (live && onCamera()) {
     glideZoom(dt);
-    if (still) drawSource(vctx, view.width, view.height);
+    if (still) { // ảnh có sẵn đứng yên thì khỏi vẽ lại
+      const key = [pan.x, pan.y, shown, ratio].join();
+      if (key !== viewKey) { viewKey = key; liveKey = ''; drawSource(vctx, view.width, view.height); }
+    }
     if (mode === 'guiding' || mode === 'framing') { updateGuide(now, dt); dirty = true; }
     if (mode === 'ready' && !shooting) watchReady(now);
     if (!still) {
@@ -663,11 +722,12 @@ function loop(now) {
 }
 
 /* ---------- Nút điều khiển ---------- */
-$('startBtn').onclick = startCamera;
+$('startBtn').onclick = () => startCamera();
 $('flipBtn').onclick = () => {
   if (opening || shooting) return;
   setFlash(false); hold(true);
-  facing = facing === 'user' ? 'environment' : 'user'; startCamera();
+  // Đang xem ảnh có sẵn thì nút này đưa về đúng camera vừa dùng.
+  startCamera(still ? facing : facing === 'user' ? 'environment' : 'user');
 };
 $('importBtn').onclick = () => { showPanel(false); $('file').click(); };
 async function readImage(file, maxSide) {
@@ -698,7 +758,7 @@ function reviveCamera(again = true) {
   else video.play().catch(() => {});
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { if (film) toggleFilm(); return; }
+  if (document.hidden) { stopCount(); if (film) toggleFilm(); return; }
   setTimeout(() => reviveCamera(), 600);
   checkUpdate();
 });
@@ -750,14 +810,19 @@ $('templates').replaceChildren(...TEMPLATES.map((t, i) => {
 /* ---------- Màu, độ sáng, mịn da trên khung ngắm ---------- */
 let liveIdx = 0, liveKey = '', ev = 0, beauty = false;
 const SMOOTH = .75;
-const liveCanvas = $('live'), drawLive = createLive(liveCanvas);
+const liveCanvas = $('live');
+let drawLive; // chỉ mở WebGL khi thật sự cần xem màu
 
 function renderLive() {
-  if (!(liveIdx || ev || beauty) || !drawLive) { liveCanvas.hidden = true; return; }
+  if (!(liveIdx || ev || beauty) || !(drawLive ??= createLive(liveCanvas) || false)) { liveCanvas.hidden = true; return; }
   const f = { ...brighten(FILTERS[liveIdx], ev), smooth: beauty ? SMOOTH : 0 };
   let ok = false;
-  if (still) ok = drawLive(view, [0, 0, 1, 1], false, f);
-  else {
+  if (still) {
+    const key = [liveIdx, ev, beauty].join();
+    if (key === liveKey && !liveCanvas.hidden) return;
+    liveKey = key;
+    ok = drawLive(view, [0, 0, 1, 1], false, f);
+  } else {
     const r = sourceRect();
     if (!r || video.readyState < 2) return;
     // Bỏ qua khi camera chưa có khung hình mới và không đổi gì (lúc quay thì luôn vẽ, để chép được sang video).
@@ -820,6 +885,7 @@ for (const id of ['panel', 'tools', 'settings']) $(SHEETS[id]).onclick = () => s
 $('finder').addEventListener('click', e => {
   if (e.target.closest('.sheet, #start, button')) return;
   if (sheetOpen()) { showPanel(false); return; }
+  if (dead()) { startCamera(); return; }
   if (!live || dragged || e.target.closest('#zooms') || !e.target.closest('#stage')) return;
   if (!(mode === 'guiding' || (mode === 'idle' && wantTap))) return;
   const r = $('stage').getBoundingClientRect();
@@ -902,8 +968,10 @@ $('zooms').onclick = e => {
 let levelOn = false;
 function onMotion(e) {
   const g = e.accelerationIncludingGravity;
-  if (!g || g.x == null || Math.abs(g.y) < 2) return;
-  const deg = Math.atan(g.x / g.y) * 180 / Math.PI;
+  if (!g || g.x == null) return;
+  const flat = sideways.matches, down = flat ? g.x : g.y, up = (flat ? -g.y : g.x) / down;
+  if (Math.abs(down) < 2) { $('level').hidden = true; return; } // máy đang úp hoặc ngửa
+  const deg = Math.atan(up) * 180 / Math.PI;
   $('level').hidden = false;
   $('level').style.transform = `rotate(${deg}deg)`;
   $('level').classList.toggle('flat', Math.abs(deg) < 1);
@@ -943,7 +1011,7 @@ $('liveBtn').onclick = () => {
 let mic = null, filmTimer = 0;
 async function setVideoMode(on) {
   if (film || on === videoMode) return;
-  videoMode = on;
+  videoMode = on; stopCount();
   toggle('videoMode', on); toggle('photoMode', !on);
   $('shutter').classList.toggle('film', on);
   $('shutter').setAttribute('aria-label', on ? 'Quay video' : 'Chụp');
@@ -962,7 +1030,7 @@ let stopping = false;
 async function toggleFilm() {
   if (stopping) return;
   if (!film) {
-    showPanel(false); offer(null);
+    showPanel(false); resetGuide(); // chỗ báo giờ quay không bị lời nhắc căn khung chiếm mất
     try { film = record(1080, ratio, mic?.getAudioTracks() || [], fps); } catch (e) { notify('Không quay được video: ' + e.message); return; }
     $('camera').classList.add('recording'); $('shutter').classList.add('rolling');
     const tick = () => {
@@ -975,7 +1043,7 @@ async function toggleFilm() {
   }
   stopping = true; clearInterval(filmTimer);
   const blob = await film.stop().catch(() => null);
-  film = null; stopping = false;
+  film = null; stopping = false; turn();
   $('camera').classList.remove('recording'); $('shutter').classList.remove('rolling');
   if (mode === 'idle') resetGuide();
   if (!blob) { notify('Máy này không ghi được video, thử lại nhé'); return; }
@@ -986,7 +1054,7 @@ async function toggleFilm() {
 }
 let movie = null;
 function closeMovie() {
-  $('movieView').pause(); URL.revokeObjectURL($('movieView').src); $('movieView').removeAttribute('src'); movie = null;
+  $('movieView').pause(); URL.revokeObjectURL($('movieView').src); $('movieView').removeAttribute('src'); $('movieView').load(); movie = null;
   $('movie').hidden = true; $('camera').hidden = false;
   reviveCamera();
 }
@@ -994,10 +1062,10 @@ $('movieDrop').onclick = closeMovie;
 $('movieSave').onclick = async () => { if (await saveFile(movie, fileName(movie))) closeMovie(); };
 
 /* ---------- Chụp và chỉnh ảnh ---------- */
-const release = c => { if (c) c.width = c.height = 0; }; // give canvas memory back at once
 let photo = null, shotAt = null, frame = 'Không', graded = null, photoEv = 0, clip = null;
 let filterIdx = 0, tone = null; // filterIdx: 0 = màu AI tự chỉnh, từ 1 trở đi là FILTERS[filterIdx - 1]
 let preview = null;          // bản nhỏ để chỉnh cho mượt; ảnh gốc chỉ xử lý lúc lưu
+const regrade = () => { release(graded); graded = null; }; // đổi màu thì tính lại
 
 const MAX_WIDTH = 3024; // stay under the iPhone canvas memory limit
 
@@ -1034,10 +1102,12 @@ async function takeStill(r) {
   } catch { return null; }
 }
 
+const stopCount = () => { counting = 0; $('count').hidden = true; };
 $('shutter').onclick = async () => {
   if (videoMode) { toggleFilm(); return; }
-  if (counting) { counting = 0; $('count').hidden = true; return; } // bấm lần nữa để huỷ hẹn giờ
+  if (counting) { stopCount(); return; } // bấm lần nữa để huỷ hẹn giờ
   if (opening || shooting) return;
+  if (dead()) { startCamera(); return; } // hình đang đứng, chụp cũng chỉ ra hình cũ
   showPanel(false);
   if (delay) {
     const id = counting = Date.now();
@@ -1046,7 +1116,7 @@ $('shutter').onclick = async () => {
       await wait(1000);
       if (counting !== id) return;
     }
-    counting = 0; $('count').hidden = true;
+    stopCount();
   }
   shoot();
 };
@@ -1075,10 +1145,13 @@ async function shoot() {
     }
     if (sharp) release(fallback);
     setPhoto(sharp || fallback, still ? 'ảnh có sẵn' : sharp ? 'ảnh tĩnh' : 'khung video', moving, !!rec);
+  } catch (e) {
+    console.warn('Không chụp được:', e); resetGuide(); notify('Chưa chụp được, thử lại nhé');
   } finally {
     if (holdLive) { holdLive = false; liveRec = null; }
     shooting = false; $('flash').hidden = true;
     locked.forEach(id => { $(id).disabled = false; });
+    turn();
   }
 }
 
@@ -1093,6 +1166,7 @@ function setPhoto(c, source, moving, wantLive) {
   photo = c; shotAt = new Date(); photoEv = ev; frame = 'Không'; clip = moving;
   // Đã tự chọn màu lúc ngắm thì tôn trọng màu đó, không thì để AI chỉnh.
   filterIdx = liveIdx ? liveIdx + 1 : prefs.tone ? 0 : 1;
+  release(preview); regrade();
   preview = filtered(c, FILTERS[0], Math.min(1080, c.width));
   tone = autoTone(preview, null, photoEv);
   setThumb();
@@ -1105,11 +1179,11 @@ async function refineTone(of) {
   try {
     const seen = await Promise.race([findSubjects(small1), wait(12000).then(() => { throw new Error('slow'); })]);
     if (photo !== of) return;
-    tone = autoTone(preview, seen, photoEv);
+    tone = autoTone(preview, seen, photoEv); made = null;
     const first = $('filters').firstElementChild;
     first?.querySelector('canvas')?.replaceWith(filtered(preview, tone, 120));
-    if (!filterIdx) { graded = null; setThumb(); if (!$('editor').hidden) { render(); if (!calm.matches) $('result').animate?.([{ opacity: .7 }, { opacity: 1 }], 260); } }
-  } catch (e) { console.warn('AI không xem được ảnh để chỉnh màu:', e); }
+    if (!filterIdx) { regrade(); setThumb(); if (!$('editor').hidden) { render(); if (!calm.matches) $('result').animate?.([{ opacity: .7 }, { opacity: 1 }], 260); } }
+  } catch (e) { console.warn('AI không xem được ảnh để chỉnh màu:', e); } finally { release(small1); }
 }
 $('thumb').onclick = () => photo ? openEditor() : $('file').click();
 
@@ -1118,7 +1192,7 @@ function openEditor() {
   $('filters').replaceChildren(...[{ name: '✨ AI' }, ...FILTERS].map((f, i) => {
     const b = document.createElement('button');
     b.append(filtered(preview, toned(i), 120), f.name);
-    b.onclick = () => { filterIdx = i; graded = null; render(); setThumb(); };
+    b.onclick = () => { filterIdx = i; regrade(); render(); setThumb(); };
     return b;
   }));
   $('frames').replaceChildren(...FRAMES.map(name => {
@@ -1130,7 +1204,7 @@ function openEditor() {
   $('liveTag').hidden = $('saveLive').hidden = !clip; $('discard').textContent = 'Bỏ ảnh';
   if ($('clip').src) URL.revokeObjectURL($('clip').src);
   if (clip) $('clip').src = URL.createObjectURL(clip); else $('clip').removeAttribute('src');
-  graded = null; render();
+  regrade(); render();
 }
 
 // Giữ nút LIVE để xem đoạn chuyển động; giữ vào ảnh để so với ảnh gốc.
@@ -1163,8 +1237,8 @@ function render() {
   [...$('frames').children].forEach((b, i) => b.classList.toggle('on', FRAMES[i] === frame));
   $('captionRow').hidden = frame !== 'Thông tin';
 }
-$('caption').value = localStorage.getItem('caption') || '';
-$('caption').oninput = () => { localStorage.setItem('caption', $('caption').value); render(); };
+$('caption').value = recall('caption') || '';
+$('caption').oninput = () => { remember('caption', $('caption').value); render(); };
 
 function closeEditor() {
   playClip(false); comparing = false;
@@ -1174,7 +1248,7 @@ function closeEditor() {
   reviveCamera();
 }
 $('discard').onclick = () => {
-  release(photo); photo = preview = graded = clip = tone = null;
+  release(photo); release(preview); regrade(); photo = preview = clip = tone = made = null;
   $('thumb').style.backgroundImage = ''; $('thumb').classList.remove('has'); $('thumb').setAttribute('aria-label', 'Album');
   closeEditor();
 };
@@ -1189,9 +1263,12 @@ $('save').onclick = async () => {
     const key = [shotAt.getTime(), filterIdx, filterIdx ? '' : tone.note, frame, $('caption').value].join();
     if (made?.key !== key) {
       await wait(30); // cho nút kịp đổi chữ
-      const toned1 = filtered(photo, toned(filterIdx)), full = document.createElement('canvas');
-      compose(full, toned1, frame, $('caption').value.trim(), shotAt, photo);
-      release(toned1);
+      let full = filtered(photo, toned(filterIdx));
+      if (frame !== 'Không') { // không có khung thì khỏi chép ảnh lớn thêm lần nữa
+        const bare = full; full = document.createElement('canvas');
+        compose(full, bare, frame, $('caption').value.trim(), shotAt, photo);
+        release(bare);
+      }
       const blob = await new Promise(ok => full.toBlob(ok, 'image/jpeg', 0.95));
       release(full);
       made = blob && { key, blob };
@@ -1247,6 +1324,7 @@ $('updateBtn').onclick = async () => {
 checkUpdate();
 setInterval(() => { if (!document.hidden) checkUpdate(); }, 30 * 60 * 1000);
 
+sideways.addEventListener('change', turn); turn();
 requestAnimationFrame(loop);
 scan();
 

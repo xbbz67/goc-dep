@@ -14,11 +14,18 @@ export function brighten(f, ev) {
   const k = 2 ** (ev / 2);
   return { contrast: 1, sat: 1, ...f, gain: (f.gain || [1, 1, 1]).map(v => v * k) };
 }
-export const FRAMES =['Không', 'Trắng', 'Giấy', 'Thông tin', 'Ngày'];
+export const FRAMES = ['Không', 'Trắng', 'Giấy', 'Thông tin', 'Ngày'];
 
+// Làm từng dải ngang, vì đọc cả ảnh lớn một lần tốn thêm mấy chục MB và iPhone dễ tắt trang.
 function applyFilter(ctx, w, h, f) {
   if (!f.contrast && !f.lut) return;
-  const img = ctx.getImageData(0, 0, w, h), d = img.data;
+  for (let y = 0; y < h; y += 256) {
+    const img = ctx.getImageData(0, y, w, Math.min(256, h - y));
+    recolour(img.data, f);
+    ctx.putImageData(img, 0, y);
+  }
+}
+function recolour(d, f) {
   if (f.lut) { // màu do AI chỉnh (tone.js): bảng tra từng kênh, rồi làm tươi những chỗ còn nhạt, da người thì nhẹ tay
     const [R, G, B] = f.lut;
     for (let i = 0; i < d.length; i += 4) {
@@ -27,7 +34,6 @@ function applyFilter(ctx, w, h, f) {
       const s = 1 + f.vib * (1 - span / 255) * (skin ? .35 : 1);
       d[i] = l + (r - l) * s; d[i + 1] = l + (g - l) * s; d[i + 2] = l + (b - l) * s;
     }
-    ctx.putImageData(img, 0, 0);
     return;
   }
   const [gr, gg, gb] = f.gain || [1, 1, 1], fade = f.fade || 0;
@@ -39,7 +45,6 @@ function applyFilter(ctx, w, h, f) {
     d[i + 1] = tone(l + (g - l) * f.sat);
     d[i + 2] = tone(l + (b - l) * f.sat);
   }
-  ctx.putImageData(img, 0, 0);
 }
 
 export function filtered(photo, filter, width = photo.width) {

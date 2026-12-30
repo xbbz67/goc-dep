@@ -1,5 +1,5 @@
-import { createAI } from './vision-core.js?v=18';
-import { nameOf, sceneOf, sceneFrom } from './labels.js?v=18';
+import { createAI } from './vision-core.js?v=19';
+import { nameOf, sceneOf, sceneFrom } from './labels.js?v=19';
 
 // Hai AI của Google, đã train sẵn: EfficientDet-Lite2 tìm vị trí (80 loại), EfficientNet-Lite2 đọc tên (1.000 loại).
 // Khung cảnh do một bộ nhỏ tự train thêm (ai/scene.bin). Chạy ngay trên máy: ảnh không được gửi đi đâu.
@@ -25,41 +25,63 @@ const MINOR = new Set(['dining table', 'spoon', 'fork', 'knife', 'chair', 'tv', 
   'toilet', 'traffic light', 'keyboard', 'mouse', 'remote', 'bed', 'couch', 'parking meter']);
 
 // Chạy ở luồng nền để khung ngắm không khựng; máy không hỗ trợ thì chạy ở luồng chính.
-let loading = null;
-export let background = false;
+let loading = null, deaths = 0;
+export let background = false, aiReady = false, loaded = 0; // loaded: đã tải được bao nhiêu phần, 0..1
 function startWorker() {
   return new Promise((yes, no) => {
-    const w = new Worker(new URL('./vision-worker.js?v=18', import.meta.url), { type: 'module' });
-    const waiting = new Map(); let n = 0;
-    const timer = setTimeout(() => { w.terminate(); no(new Error('worker timeout')); }, 45000);
-    w.onerror = e => { clearTimeout(timer); w.terminate(); no(new Error(e.message || 'worker error')); };
+    const w = new Worker(new URL('./vision-worker.js?v=19', import.meta.url), { type: 'module' });
+    const waiting = new Map(); let n = 0, bad = 0, timer = 0, up = false, heard = false;
+    // Luồng nền chết hay treo: trả lỗi cho mọi lượt đang chờ để app không đứng, lần sau mở luồng mới.
+    const die = (why, network = false) => {
+      clearTimeout(timer); w.terminate();
+      for (const p of waiting.values()) { clearTimeout(p.timer); p.bad(new Error(why)); }
+      waiting.clear();
+      if (up) { up = false; loading = null; aiReady = background = false; deaths++; }
+      no(Object.assign(new Error(why), { network }));
+    };
+    // Đang tải mà còn nhúc nhích thì cứ chờ, mạng chậm cỡ nào cũng được.
+    const alive = () => { clearTimeout(timer); timer = setTimeout(() => die('worker timeout', heard && loaded < .99), 45000); };
+    const run = async (canvas, quick) => {
+      const image = await createImageBitmap(canvas), id = ++n;
+      return new Promise((ok, no1) => {
+        const p = { ok, bad: no1 }; waiting.set(id, p);
+        // 20 giây không trả lời là đã treo. Chia hai nhịp, vì lúc app vừa mở lại từ nền thì đồng hồ chạy trước AI.
+        p.timer = setTimeout(() => { p.timer = setTimeout(die, 5000, 'AI không trả lời'); }, 15000);
+        w.postMessage({ id, image, quick }, [image]);
+      });
+    };
+    alive();
+    w.onerror = e => die(e.message || 'worker error');
     w.onmessage = ({ data }) => {
+      if ('loaded' in data) { heard = true; loaded = data.loaded; alive(); return; }
       if ('ready' in data) {
-        clearTimeout(timer);
-        if (!data.ready) { w.terminate(); no(new Error(data.error)); return; }
-        yes(async (canvas, quick) => {
-          const image = await createImageBitmap(canvas), id = ++n;
-          return new Promise((ok, bad) => { waiting.set(id, [ok, bad]); w.postMessage({ id, image, quick }, [image]); });
-        });
+        if (!data.ready) { die(data.error, data.network); return; }
+        alive(); // chạy thử thật một lần rồi mới tin
+        run(Object.assign(document.createElement('canvas'), { width: 64, height: 64 }))
+          .then(() => { clearTimeout(timer); up = true; yes(run); }, e => die(e.message));
         return;
       }
-      const p = waiting.get(data.id); waiting.delete(data.id);
-      if (p) data.error ? p[1](new Error(data.error)) : p[0](data.seen);
+      const p = waiting.get(data.id);
+      if (!p) return;
+      waiting.delete(data.id); clearTimeout(p.timer);
+      if (!data.error) { bad = 0; p.ok(data.seen); return; }
+      p.bad(new Error(data.error));
+      if (++bad > 2) die('AI lỗi liên tục');
     };
   });
 }
 export function loadVision() {
+  if (deaths > 3) return Promise.reject(new Error('AI dừng nhiều lần')); // máy không kham nổi, đừng cố mãi
   loading ||= (async () => {
-    try {
-      const run = await startWorker();
-      await run(Object.assign(document.createElement('canvas'), { width: 64, height: 64 })); // thử thật một lần
-      background = true;
-      return run;
-    } catch (e) {
+    let run;
+    try { run = await startWorker(); background = true; } catch (e) {
+      if (e.network) throw e; // rớt mạng thì đổi luồng cũng vậy, lại còn phải tải thêm
       console.warn('AI chạy nền không được, chuyển sang luồng chính:', e);
-      const see = await createAI(false);
-      return async (canvas, quick) => see(canvas, quick);
+      const see = await createAI(false, p => { loaded = p; });
+      run = async (canvas, quick) => see(canvas, quick);
     }
+    aiReady = true; loaded = 1;
+    return run;
   })().catch(e => { loading = null; throw e; }); // lỗi mạng thì lần sau thử lại
   return loading;
 }

@@ -85,10 +85,12 @@ function scene(ctx, kind, W, H) {
   }
 }
 
-const cache = new Map();
+// Hình mờ chỉ vẽ một lần cho mỗi mẫu và mỗi khổ ảnh; chỉ giữ cái đang dùng cho nhẹ máy.
+let last = { key: '' };
 function illustration(t, W, H) {
-  const key = t.name + W;
-  if (cache.has(key)) return cache.get(key);
+  const key = [t.name, W, H].join();
+  if (last.key === key) return last.c;
+  if (last.c) last.c.width = last.c.height = 0;
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const ctx = c.getContext('2d');
   if (t.scene) scene(ctx, t.scene, W, H);
@@ -96,7 +98,7 @@ function illustration(t, W, H) {
     if (!item) continue;
     ctx.save(); ctx.translate(x * W, y * H); ctx.scale(r * W, r * W); ITEMS[item](ctx); ctx.restore();
   }
-  cache.set(key, c);
+  last = { key, c };
   return c;
 }
 

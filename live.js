@@ -91,5 +91,6 @@ export function smoothPhoto(photo, amount) {
   let ok = Math.max(c.width, c.height) <= draw.max && draw(photo, [0, 0, 1, 1], false, { smooth: amount }) && !draw.failed();
   if (ok) out.getContext('2d').drawImage(c, 0, 0);
   draw.free(); c.width = c.height = 0;
+  if (!ok) out.width = out.height = 0;
   return ok ? out : photo;
 }
